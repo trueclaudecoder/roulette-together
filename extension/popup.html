@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Вместе в рулетке</h1>
+    <span class="tag">прототип</span>
+  </header>
+
+  <section id="off-site" hidden>
+    <p>Откройте chatruletka.com в этой вкладке — расширение работает только там.</p>
+    <button id="open-site">Открыть сайт</button>
+  </section>
+
+  <section id="main" hidden>
+    <label class="switch">
+      <input type="checkbox" id="enabled">
+      <span>Групповой режим</span>
+    </label>
+    <p class="hint">При переключении страница перезагрузится.</p>
+
+    <div class="room">
+      <div class="label">Код для друзей</div>
+      <div class="code" id="room">——————</div>
+      <div class="row">
+        <button id="copy">Скопировать</button>
+        <button id="new-room" class="secondary">Новый код</button>
+      </div>
+    </div>
+
+    <ul class="status" id="status"></ul>
+
+    <h2>Друзья <span id="count"></span></h2>
+    <ul class="friends" id="friends"></ul>
+
+    <p class="hint">Друзья открывают файл <b>friend.html</b> в Chrome и вводят этот код. Наденьте все наушники, иначе будет эхо.</p>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

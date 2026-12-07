@@ -1,0 +1,64 @@
+:root {
+  color-scheme: dark;
+  --bg: #15171c;
+  --panel: #1e2129;
+  --line: #2c313c;
+  --text: #e8eaf0;
+  --muted: #9aa1ae;
+  --accent: #4f8cff;
+  --ok: #4cd38a;
+  --warn: #f5c451;
+  --bad: #ff6b6b;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  width: 320px;
+  margin: 0;
+  padding: 14px 16px 16px;
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: #2c313c; color: var(--muted); }
+
+button {
+  cursor: pointer;
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 10px;
+  font: inherit;
+  background: var(--accent);
+  color: #fff;
+}
+button.secondary { background: #2c313c; color: var(--text); }
+button.small { padding: 3px 8px; font-size: 12px; background: #3a2026; color: #ffb3b3; }
+
+.switch { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.switch input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+
+.room { margin-top: 12px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.room .label { color: var(--muted); font-size: 12px; }
+.room .code { font-size: 26px; font-weight: 700; letter-spacing: 0.18em; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+.row { display: flex; gap: 8px; }
+
+ul { list-style: none; margin: 0; padding: 0; }
+.status { margin-top: 12px; }
+.status li { padding: 3px 0 3px 18px; position: relative; }
+.status li::before { position: absolute; left: 0; }
+.status li.ok::before { content: "✓"; color: var(--ok); }
+.status li.wait::before { content: "…"; color: var(--muted); }
+.status li.warn::before { content: "!"; color: var(--warn); font-weight: 700; }
+.status li.bad::before { content: "✕"; color: var(--bad); }
+
+.friends li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
+.friends .name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friends .meta { color: var(--muted); font-size: 12px; }
+.friends .empty { color: var(--muted); background: none; border: 0; padding: 0; }

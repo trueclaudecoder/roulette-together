@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вместе в рулетке — вход для друга</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111318;
+    --panel: #1b1e25;
+    --line: #2a2f3a;
+    --text: #e8eaf0;
+    --muted: #9aa1ae;
+    --accent: #4f8cff;
+    --ok: #4cd38a;
+    --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+
+  .join { max-width: 380px; margin: 10vh auto 0; padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 8px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: #0d0f13; color: var(--text); font: inherit; font-size: 16px; }
+  #room { letter-spacing: 0.25em; text-transform: uppercase; font-weight: 600; }
+  button { cursor: pointer; border: 0; border-radius: 8px; padding: 10px 14px; font: inherit; background: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.6; cursor: default; }
+  button.secondary { background: #2a2f3a; color: var(--text); }
+  button.danger { background: #3a2026; color: #ffb3b3; }
+  .join button { width: 100%; margin-top: 20px; padding: 12px; }
+  .error { color: var(--bad); margin-top: 12px; min-height: 1.2em; }
+  .note { font-size: 13px; color: var(--muted); margin: 16px 0 0; }
+
+  .call { display: none; height: 100%; flex-direction: column; }
+  .stage { position: relative; flex: 1; min-height: 0; background: #000; }
+  #main { width: 100%; height: 100%; object-fit: contain; background: #000; cursor: pointer; }
+  #self { position: absolute; left: 16px; bottom: 16px; width: 200px; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); border-radius: 10px; border: 2px solid #ffffff33; background: #222; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  #status { flex: 1; min-width: 200px; color: var(--muted); }
+  #status.ok { color: var(--ok); }
+  #status.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+
+<section class="join" id="join">
+  <h1>Вместе в рулетке</h1>
+  <p class="sub">Подключение к другу, который ведёт видеочат. Собеседник увидит вас в общей сетке.</p>
+  <label for="name">Ваше имя</label>
+  <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например, Саша">
+  <label for="room">Код от ведущего</label>
+  <input id="room" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
+  <button id="go">Подключиться</button>
+  <div class="error" id="join-error"></div>
+  <p class="note">Браузер попросит доступ к камере и микрофону. Наденьте наушники, иначе собеседник услышит эхо.</p>
+</section>
+
+<section class="call" id="call">
+  <div class="stage">
+    <video id="main" autoplay playsinline></video>
+    <video id="self" autoplay playsinline muted></video>
+  </div>
+  <div class="bar">
+    <span id="status">…</span>
+    <button id="mic" class="secondary">Микрофон: вкл</button>
+    <button id="cam" class="secondary">Камера: вкл</button>
+    <button id="leave" class="danger">Выйти</button>
+  </div>
+</section>
+
+<script>
+(() => {
+  'use strict';
+
+  // Keep these in sync with extension/page.js.
+  const SIGNAL_URL = 'wss://0.peerjs.com:443/peerjs';
+  const SIGNAL_KEY = 'peerjs';
+  const ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    {
+      urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+      username: 'peerjs',
+      credential: 'peerjsp',
+    },
+  ];
+  const MAX_RETRIES = 12;
+
+  const $ = (id) => document.getElementById(id);
+
+  let local = null;
+  let signal = null;
+  let pc = null;
+  let dc = null;
+  let connectionId = '';
+  let hostId = '';
+  let myName = '';
+  let gotAnswer = false;
+  let answerTimer = 0;
+  let retryTimer = 0;
+  let retries = 0;
+  let started = false;
+  let stopped = false;
+  let queue = [];
+
+  // ---------- join screen ----------
+
+  try { $('name').value = localStorage.getItem('rtg-name') || ''; } catch (err) { /* storage blocked */ }
+  $('room').value = cleanRoom(new URLSearchParams(location.search).get('room') || '');
+  $('room').addEventListener('input', () => { $('room').value = cleanRoom($('room').value); });
+  for (const id of ['name', 'room']) {
+    $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+  }
+  $('go').onclick = join;
+
+  function cleanRoom(s) {
+    return String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  }
+
+  function randomId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(36).padStart(2, '0')).join('');
+  }
+
+  async function join() {
+    if ($('go').disabled) return;
+    myName = $('name').value.trim().slice(0, 24) || 'Друг';
+    const room = cleanRoom($('room').value);
+    if (room.length !== 6) {
+      $('join-error').textContent = 'Код — 6 букв и цифр. Его показывает расширение у ведущего.';
+      return;
+    }
+    try { localStorage.setItem('rtg-name', myName); } catch (err) { /* storage blocked */ }
+    $('go').disabled = true;
+    $('join-error').textContent = '';
+    try {
+      local = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      $('go').disabled = false;
+      $('join-error').textContent = `Нет доступа к камере или микрофону (${err.name}). Разрешите доступ в адресной строке и попробуйте снова.`;
+      return;
+    }
+    $('join').style.display = 'none';
+    $('call').style.display = 'flex';
+    $('self').srcObject = local;
+    hostId = 'rtg-host-' + room;
+    setStatus('Подключаемся к серверу соединений…');
+    signal = connectSignal('rtg-f-' + randomId(), { status: onSignalStatus, message: onSignal });
+  }
+
+  // ---------- call ----------
+
+  function setStatus(text, kind) {
+    $('status').textContent = text;
+    $('status').className = kind || '';
+  }
+
+  function onSignalStatus(s) {
+    if (s === 'online') {
+      if (!started) {
+        started = true;
+        call();
+      } else if (pc && pc.connectionState === 'connected') {
+        setStatus('Вы в комнате. Собеседник видит вас в общей сетке.', 'ok');
+      } else if (!pc && !retryTimer && !stopped) {
+        call();
+      }
+    } else if (s === 'reconnecting') {
+      setStatus('Пропала связь с сервером соединений, переподключаемся…', 'bad');
+    } else if (s === 'id-taken' || s === 'error') {
+      stop('Сервер соединений не принял подключение. Обновите страницу.');
+    }
+  }
+
+  async function call() {
+    if (stopped) return;
+    closePc();
+    gotAnswer = false;
+    queue = [];
+    const thisPc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    pc = thisPc;
+    connectionId = 'mc_' + randomId();
+    pc.addTransceiver(local.getVideoTracks()[0], { direction: 'sendrecv' });
+    pc.addTransceiver(local.getAudioTracks()[0], { direction: 'sendrecv' });
+
+    // Control messages from the host: the room is full, you were removed, the host left.
+    dc = pc.createDataChannel('rtg');
+    dc.onmessage = (e) => {
+      if (pc !== thisPc) return;
+      let msg;
+      try { msg = JSON.parse(e.data); } catch (err) { return; }
+      if (msg.t === 'full') stop('В комнате уже максимум: ведущий и трое друзей.');
+      else if (msg.t === 'kicked') stop('Ведущий убрал вас из комнаты.');
+      else if (msg.t === 'bye') retry('Ведущий отключился.');
+    };
+
+    const remote = new MediaStream();
+    pc.ontrack = (e) => {
+      remote.addTrack(e.track);
+      const v = $('main');
+      if (v.srcObject !== remote) v.srcObject = remote;
+      v.play().catch(() => setStatus('Нажмите на экран, чтобы включить звук'));
+    };
+    const cid = connectionId;
+    pc.onicecandidate = (e) => {
+      if (e.candidate) signal.send('CANDIDATE', hostId, { candidate: e.candidate.toJSON(), type: 'media', connectionId: cid });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc !== thisPc) return;
+      const st = thisPc.connectionState;
+      if (st === 'connected') {
+        retries = 0;
+        setStatus('Вы в комнате. Собеседник видит вас в общей сетке.', 'ok');
+      } else if (st === 'disconnected') {
+        setStatus('Связь с ведущим нестабильна…', 'bad');
+      } else if (st === 'failed') {
+        retry('Не получилось соединиться с ведущим.');
+      }
+    };
+
+    await thisPc.setLocalDescription(await thisPc.createOffer());
+    if (pc !== thisPc) return;
+    // Same shape as the PeerJS client sends: the cloud server rejects anything else.
+    signal.send('OFFER', hostId, {
+      sdp: { type: 'offer', sdp: thisPc.localDescription.sdp },
+      type: 'media',
+      connectionId: cid,
+      metadata: { rtg: 1, name: myName },
+    });
+    setStatus('Ждём ответа ведущего…');
+    clearTimeout(answerTimer);
+    answerTimer = setTimeout(() => {
+      if (pc === thisPc && !gotAnswer) retry('Ведущий не отвечает.');
+    }, 15000);
+  }
+
+  async function onSignal(m) {
+    if (m.src !== hostId || !pc) return;
+    const p = m.payload || {};
+    if (m.type === 'ANSWER') {
+      if (gotAnswer || p.connectionId !== connectionId || !p.sdp || typeof p.sdp.sdp !== 'string') return;
+      gotAnswer = true;
+      clearTimeout(answerTimer);
+      const thisPc = pc;
+      try {
+        await thisPc.setRemoteDescription(p.sdp);
+      } catch (err) {
+        retry('Ошибка соединения.');
+        return;
+      }
+      for (const c of queue.splice(0)) thisPc.addIceCandidate(c).catch(() => {});
+      setStatus('Соединяемся…');
+    } else if (m.type === 'CANDIDATE' && p.candidate && p.connectionId === connectionId) {
+      if (pc.remoteDescription) pc.addIceCandidate(p.candidate).catch(() => {});
+      else queue.push(p.candidate);
+    } else if (m.type === 'EXPIRE') {
+      if (!gotAnswer) retry('Комната не найдена: проверьте код и что у ведущего включён групповой режим.');
+    } else if (m.type === 'LEAVE') {
+      // Sent by the server itself when the host's connection is gone.
+      retry('Ведущий отключился.');
+    }
+  }
+
+  function retry(reason) {
+    if (stopped || retryTimer) return;
+    closePc();
+    retries += 1;
+    if (retries > MAX_RETRIES) {
+      stop(reason + ' Попробуйте позже.');
+      return;
+    }
+    setStatus(reason + ' Пробуем снова…', 'bad');
+    retryTimer = setTimeout(() => {
+      retryTimer = 0;
+      call();
+    }, 5000);
+  }
+
+  function stop(reason) {
+    stopped = true;
+    clearTimeout(retryTimer);
+    clearTimeout(answerTimer);
+    closePc();
+    setStatus(reason, 'bad');
+    $('leave').textContent = 'Начать заново';
+  }
+
+  function closePc() {
+    if (pc) {
+      try { pc.close(); } catch (err) { /* already closed */ }
+      pc = null;
+    }
+    $('main').srcObject = null;
+  }
+
+  // ---------- controls ----------
+
+  $('main').onclick = () => $('main').play().catch(() => {});
+
+  $('mic').onclick = () => {
+    const t = local.getAudioTracks()[0];
+    t.enabled = !t.enabled;
+    $('mic').textContent = 'Микрофон: ' + (t.enabled ? 'вкл' : 'выкл');
+  };
+
+  $('cam').onclick = () => {
+    const t = local.getVideoTracks()[0];
+    t.enabled = !t.enabled;
+    $('cam').textContent = 'Камера: ' + (t.enabled ? 'вкл' : 'выкл');
+  };
+
+  $('leave').onclick = () => {
+    leave();
+    location.reload();
+  };
+
+  function leave() {
+    if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ t: 'bye' }));
+    stopped = true;
+    closePc();
+    if (signal) signal.close();
+    if (local) local.getTracks().forEach((t) => t.stop());
+  }
+
+  window.addEventListener('pagehide', leave);
+
+  // ---------- signaling over the free PeerJS cloud server (keep in sync with extension/page.js) ----------
+
+  function connectSignal(id, handlers) {
+    const token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    let ws = null;
+    let heartbeat = 0;
+    let closed = false;
+    let attempt = 0;
+    const raw = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
+    const open = () => {
+      ws = new WebSocket(`${SIGNAL_URL}?key=${SIGNAL_KEY}&id=${encodeURIComponent(id)}&token=${token}&version=1.5.4`);
+      ws.onopen = () => {
+        attempt = 0;
+        heartbeat = setInterval(() => raw({ type: 'HEARTBEAT' }), 5000);
+      };
+      ws.onmessage = (e) => {
+        let m;
+        try { m = JSON.parse(e.data); } catch (err) { return; }
+        if (m.type === 'OPEN') handlers.status('online');
+        else if (m.type === 'ID-TAKEN') { closed = true; handlers.status('id-taken'); }
+        else if (m.type === 'ERROR') { closed = true; handlers.status('error'); }
+        else if (m.type !== 'HEARTBEAT') handlers.message(m);
+      };
+      ws.onclose = () => {
+        clearInterval(heartbeat);
+        if (closed) return;
+        handlers.status('reconnecting');
+        setTimeout(open, Math.min(10000, 1000 * 2 ** attempt++));
+      };
+    };
+    open();
+    return {
+      send: (type, dst, payload) => raw({ type, dst, payload }),
+      close: () => {
+        closed = true;
+        clearInterval(heartbeat);
+        if (ws) ws.close();
+      },
+    };
+  }
+})();
+</script>
+</body>
+</html>

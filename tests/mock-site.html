@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Тестовый стенд: имитация видеочата</title>
+<!-- Порядок как у расширения: «мост» и page.js — до скриптов «сайта». -->
+<script src="fake-media.js"></script>
+<script>
+  // ?tones=1 — у каждого участника свой тон (для проверки звука; будет слышно в колонках).
+  const TONES = new URLSearchParams(location.search).get('tones') === '1';
+  installFakeMedia({ label: 'ВЕДУЩИЙ', color: '#2d6cdf', freq: 440, tone: TONES });
+
+  // Имитация bridge.js: отдаём скрипту страницы настройки, когда он поздоровается.
+  // Слушатель ставится до page.js, как у настоящего расширения.
+  const ROOM = new URLSearchParams(location.search).get('room') || 'TEST42';
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'hello') {
+      // ?off=1 — групповой режим выключен.
+      const enabled = new URLSearchParams(location.search).get('off') !== '1';
+      window.postMessage({ channel: 'rtg:to-page', type: 'config', config: { enabled, room: ROOM } }, location.origin);
+    }
+  });
+</script>
+<script src="../extension/page.js"></script>
+<script>
+  // Имитация popup: запросить состояние.
+  window.getRtgState = () => new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const on = (e) => {
+      if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'state' && e.data.id === id) {
+        window.removeEventListener('message', on);
+        resolve(e.data.state);
+      }
+    };
+    window.addEventListener('message', on);
+    window.postMessage({ channel: 'rtg:to-page', type: 'getState', id }, location.origin);
+  });
+</script>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #f2f2f2; margin: 16px; }
+  .videos { display: flex; gap: 12px; }
+  video { width: 480px; height: 360px; background: #000; }
+  .remote-wrap.blurred video { filter: blur(10px); }
+  button { margin: 8px 6px 8px 0; padding: 6px 10px; }
+  pre { background: #fff; padding: 8px; max-height: 180px; overflow: auto; }
+</style>
+</head>
+<body>
+  <h3>Тестовый стенд (имитация сайта, комната <span id="room"></span>)</h3>
+  <div class="videos">
+    <div><div>Собеседник (remote)</div><div class="remote-wrap" id="remote-wrap"><video id="remote" autoplay playsinline></video></div></div>
+    <div><div>Вы (что сайт отправляет собеседнику)</div><video id="local" autoplay playsinline muted></video></div>
+  </div>
+  <div>
+    <button id="start">Старт</button>
+    <button id="partner-on">Собеседник пришёл</button>
+    <button id="partner-off">Собеседник ушёл</button>
+    <button id="blur">Размыть собеседника</button>
+    <button id="stop">Стоп</button>
+  </div>
+  <pre id="log"></pre>
+<script>
+  document.getElementById('room').textContent = ROOM;
+  const log = (s) => { document.getElementById('log').textContent += s + '\n'; };
+
+  // Упрощённая проверка, как у сайта: названия дорожек не должны совпадать с программами-камерами.
+  const BANNED = [/^(?=.*Virtual)(?!.*Intel).*$/i, /OBS/i, /ManyCam/i, /Fake/i, /vcam/i, /vMix/i, /Snap Camera/i,
+    /Dummy Video Device/i, /Webcam Simulator/i, /screen-capture-recorder/i, /XSplit/i, /DroidCam/i];
+
+  document.getElementById('start').onclick = async () => {
+    const s = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: { echoCancellation: true },
+    });
+    window.lastStream = s;
+    document.getElementById('local').srcObject = s;
+    const tracks = s.getTracks();
+    const bad = tracks.filter((t) => BANNED.some((re) => re.test(t.label)));
+    log('Дорожки: ' + tracks.map((t) => `${t.kind}="${t.label}"`).join(', '));
+    log(bad.length ? 'Проверка сайта: НЕ пройдена' : 'Проверка сайта: пройдена');
+    window.siteCheck = bad.length ? 'fail' : 'pass';
+  };
+  document.getElementById('partner-on').onclick = () => {
+    const v = document.getElementById('remote');
+    v.srcObject = makeFakeStream({ label: 'СОБЕСЕДНИК', color: '#b03a2e', freq: 660, tone: TONES });
+    v.play();
+    log('Собеседник пришёл');
+  };
+  document.getElementById('partner-off').onclick = () => {
+    const v = document.getElementById('remote');
+    if (v.srcObject) v.srcObject.getTracks().forEach((t) => t.stop());
+    v.srcObject = null;
+    log('Собеседник ушёл');
+  };
+  document.getElementById('blur').onclick = () => {
+    document.getElementById('remote-wrap').classList.toggle('blurred');
+    log('Размытие: ' + document.getElementById('remote-wrap').classList.contains('blurred'));
+  };
+  document.getElementById('stop').onclick = () => {
+    if (window.lastStream) window.lastStream.getTracks().forEach((t) => t.stop());
+    document.getElementById('local').srcObject = null;
+    log('Стоп: сайт остановил дорожки');
+  };
+</script>
+</body>
+</html>

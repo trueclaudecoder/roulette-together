@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Вместе в рулетке (прототип)",
+  "version": "0.1.0",
+  "description": "Групповой режим для видеочата: камеры и голоса друзей в одном окне.",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage"],
+  "host_permissions": ["https://chatruletka.com/*", "https://*.chatruletka.com/*"],
+  "action": {
+    "default_title": "Вместе в рулетке",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chatruletka.com/*", "https://*.chatruletka.com/*"],
+      "js": ["page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://chatruletka.com/*", "https://*.chatruletka.com/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
