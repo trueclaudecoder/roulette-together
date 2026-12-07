@@ -184,7 +184,11 @@
     const thisPc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     pc = thisPc;
     connectionId = 'mc_' + randomId();
-    pc.addTransceiver(local.getVideoTracks()[0], { direction: 'sendrecv' });
+    // The host receives every friend's camera, so keep each one light: it is a small tile in the grid.
+    pc.addTransceiver(local.getVideoTracks()[0], {
+      direction: 'sendrecv',
+      sendEncodings: [{ maxBitrate: 600000 }],
+    });
     pc.addTransceiver(local.getAudioTracks()[0], { direction: 'sendrecv' });
 
     // Control messages from the host: the room is full, you were removed, the host left.
@@ -193,7 +197,7 @@
       if (pc !== thisPc) return;
       let msg;
       try { msg = JSON.parse(e.data); } catch (err) { return; }
-      if (msg.t === 'full') stop('В комнате уже максимум: ведущий и трое друзей.');
+      if (msg.t === 'full') stop('Комната полна: свободных мест у ведущего нет.');
       else if (msg.t === 'kicked') stop('Ведущий убрал вас из комнаты.');
       else if (msg.t === 'bye') retry('Ведущий отключился.');
     };

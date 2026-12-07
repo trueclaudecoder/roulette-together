@@ -28,10 +28,18 @@
     },
   ];
 
-  const MAX_FRIENDS = 3;
-  const W = 640;
-  const H = 480;
+  const MAX_FRIENDS = 8;  // 9 people in the grid, 3×3
+  // What the partner sees: bigger than a usual camera so faces stay large in a 3×3 grid.
+  const GRID_W = 960;
+  const GRID_H = 720;
+  // What friends see: the partner plus a small copy of the grid.
+  const VIEW_W = 640;
+  const VIEW_H = 480;
   const FPS = 30;
+  // Total upload the host spends on sending the partner to friends, split between them.
+  const VIEW_BUDGET_BPS = 2500000;
+  const VIEW_MIN_BPS = 250000;
+  const VIEW_MAX_BPS = 1000000;
   const TO_PAGE = 'rtg:to-page';
   const TO_BRIDGE = 'rtg:to-bridge';
 
@@ -105,13 +113,13 @@
   const host = { videoTrack: null, audioTrack: null, video: null, mic: null };
   const partner = { video: null, audioKey: '', src: null };
 
-  function makeCanvasTrack() {
+  function makeCanvasTrack(w, h) {
     const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = w;
+    canvas.height = h;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, w, h);
     const track = canvas.captureStream(FPS).getVideoTracks()[0];
     ownTrackIds.add(track.id);
     return { canvas, ctx, track };
@@ -124,8 +132,8 @@
     const resume = () => { if (ac.state !== 'running') ac.resume().catch(() => {}); };
     for (const type of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(type, resume, true);
 
-    grid = makeCanvasTrack();
-    view = makeCanvasTrack();
+    grid = makeCanvasTrack(GRID_W, GRID_H);
+    view = makeCanvasTrack(VIEW_W, VIEW_H);
     startTicker(() => {
       drawGrid();
       drawView();
@@ -205,14 +213,23 @@
 
   // ---------- drawing ----------
 
+  // 1 → full frame, 2 → side by side, then rows of ceil(√n) tiles (2×2, 3×2, 3×3);
+  // an incomplete last row is centred.
   function layout(n) {
-    if (n <= 1) return [[0, 0, W, H]];
-    if (n === 2) return [[0, 0, W / 2, H], [W / 2, 0, W / 2, H]];
-    const q = [
-      [0, 0, W / 2, H / 2], [W / 2, 0, W / 2, H / 2],
-      [0, H / 2, W / 2, H / 2], [W / 2, H / 2, W / 2, H / 2],
-    ];
-    return n === 3 ? [q[0], q[1], [W / 4, H / 2, W / 2, H / 2]] : q;
+    if (n <= 1) return [[0, 0, GRID_W, GRID_H]];
+    if (n === 2) return [[0, 0, GRID_W / 2, GRID_H], [GRID_W / 2, 0, GRID_W / 2, GRID_H]];
+    const cols = Math.ceil(Math.sqrt(n));
+    const rows = Math.ceil(n / cols);
+    const w = GRID_W / cols;
+    const h = GRID_H / rows;
+    const cells = [];
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / cols);
+      const inRow = row === rows - 1 ? n - cols * (rows - 1) : cols;
+      const offset = ((cols - inRow) * w) / 2;
+      cells.push([offset + (i % cols) * w, row * h, w, h]);
+    }
+    return cells;
   }
 
   function drawCover(ctx, v, x, y, w, h) {
@@ -237,7 +254,7 @@
     const { ctx } = grid;
     const vids = tiles();
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, GRID_W, GRID_H);
     const cells = layout(vids.length);
     const gap = vids.length > 1 ? 1 : 0;
     vids.forEach((v, i) => {
@@ -250,27 +267,27 @@
     if (!state.friends.size) return;
     const { ctx } = view;
     ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     const el = partner.video;
     if (el && el.videoWidth && isShown(el)) {
       // Friends get the partner exactly as blurred as the site shows it to the host.
       ctx.filter = cssFilterChain(el);
-      const s = Math.min(W / el.videoWidth, H / el.videoHeight);
+      const s = Math.min(VIEW_W / el.videoWidth, VIEW_H / el.videoHeight);
       const w = el.videoWidth * s;
       const h = el.videoHeight * s;
-      ctx.drawImage(el, (W - w) / 2, (H - h) / 2, w, h);
+      ctx.drawImage(el, (VIEW_W - w) / 2, (VIEW_H - h) / 2, w, h);
       ctx.filter = 'none';
     } else {
       ctx.fillStyle = '#9a9a9a';
       ctx.font = '24px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('Ждём собеседника…', W / 2, H / 2);
+      ctx.fillText('Ждём собеседника…', VIEW_W / 2, VIEW_H / 2);
     }
-    const iw = 176;
-    const ih = 132;
-    const ix = W - iw - 12;
-    const iy = H - ih - 12;
+    const iw = 192;
+    const ih = 144;
+    const ix = VIEW_W - iw - 12;
+    const iy = VIEW_H - ih - 12;
     ctx.fillStyle = '#fff';
     ctx.fillRect(ix - 2, iy - 2, iw + 4, ih + 4);
     ctx.drawImage(grid.canvas, ix, iy, iw, ih);
@@ -507,8 +524,24 @@
       await pc.setLocalDescription(await pc.createAnswer());
       sendAnswer(id, f.connectionId, pc.localDescription);
       rewireAudio();
+      applyViewBitrates();
     } catch (err) {
       removeFriend(id);
+    }
+  }
+
+  // The host uploads the partner view to every friend, so split one upload budget between them.
+  function applyViewBitrates() {
+    const n = Math.max(1, state.friends.size);
+    const maxBitrate = Math.round(Math.max(VIEW_MIN_BPS, Math.min(VIEW_MAX_BPS, VIEW_BUDGET_BPS / n)));
+    for (const f of state.friends.values()) {
+      const sender = f.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (!sender) continue;
+      const params = sender.getParameters();
+      if (!params.encodings || !params.encodings.length) continue;
+      if (params.encodings[0].maxBitrate === maxBitrate) continue;
+      params.encodings[0].maxBitrate = maxBitrate;
+      sender.setParameters(params).catch(() => {});
     }
   }
 
@@ -524,6 +557,7 @@
     if (f.video) f.video.srcObject = null;
     if (f.audioEl) f.audioEl.srcObject = null;
     rewireAudio();
+    applyViewBitrates();
   }
 
   function cleanName(n) {
