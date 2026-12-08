@@ -5,7 +5,8 @@
  * Когда групповой режим включён:
  *  1. Сайт просит камеру и микрофон и получает вместо них сетку «ведущий + друзья» и общий звук.
  *  2. Друзья подключаются к ведущему по WebRTC; сигнальный сервер — бесплатный облачный PeerJS.
- *  3. Видео и звук собеседника пересылаются друзьям, в углу — мини-окно «что видит собеседник».
+ *  3. Друзьям уходят видео и звук собеседника и уменьшенная копия сетки.
+ *  4. «Скип» и «Стоп» решаются голосованием: когда большинство за, скрипт нажимает кнопку сайта.
  * Когда режим выключен, скрипт возвращает браузеру обычную камеру и больше ничего не делает.
  */
 (() => {
@@ -32,7 +33,7 @@
   // What the partner sees: bigger than a usual camera so faces stay large in a 3×3 grid.
   const GRID_W = 960;
   const GRID_H = 720;
-  // What friends see: the partner plus a small copy of the grid.
+  // What friends see on the left: the partner.
   const VIEW_W = 640;
   const VIEW_H = 480;
   const FPS = 30;
@@ -40,6 +41,11 @@
   const VIEW_BUDGET_BPS = 2500000;
   const VIEW_MIN_BPS = 250000;
   const VIEW_MAX_BPS = 1000000;
+  // Friends also get the grid on the right, at half size and 15 fps, from a smaller budget.
+  const GRID_COPY_BUDGET_BPS = 1000000;
+  const GRID_COPY_MIN_BPS = 100000;
+  const GRID_COPY_MAX_BPS = 400000;
+  const HOST_NAME = 'Ведущий';
   const TO_PAGE = 'rtg:to-page';
   const TO_BRIDGE = 'rtg:to-bridge';
 
@@ -82,6 +88,7 @@
     else if (m.type === 'getState') {
       window.postMessage({ channel: TO_BRIDGE, type: 'state', id: m.id, state: snapshot() }, location.origin);
     } else if (m.type === 'kick') removeFriend(m.friendId, 'kicked');
+    else if (m.type === 'vote') castVote('host', m.action, !!m.on);
   });
   window.postMessage({ channel: TO_BRIDGE, type: 'hello' }, location.origin);
 
@@ -107,7 +114,7 @@
   let ac = null;          // AudioContext
   let toPartner = null;   // what the partner hears: host mic + friends
   let grid = null;        // what the partner sees: grid of host + friends
-  let view = null;        // what friends see: the partner + a small copy of the grid
+  let view = null;        // what friends see on the left: the partner
   const ownTrackIds = new Set();
   const handedOut = [];   // tracks given to the site
   const host = { videoTrack: null, audioTrack: null, video: null, mic: null };
@@ -141,6 +148,9 @@
     setInterval(() => {
       scanPartner();
       releaseUnusedDevices();
+      updateSiteState();
+      settleVotes();
+      broadcastRoom();
     }, 500);
   }
 
@@ -277,20 +287,8 @@
       const h = el.videoHeight * s;
       ctx.drawImage(el, (VIEW_W - w) / 2, (VIEW_H - h) / 2, w, h);
       ctx.filter = 'none';
-    } else {
-      ctx.fillStyle = '#9a9a9a';
-      ctx.font = '24px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('Ждём собеседника…', VIEW_W / 2, VIEW_H / 2);
     }
-    const iw = 192;
-    const ih = 144;
-    const ix = VIEW_W - iw - 12;
-    const iy = VIEW_H - ih - 12;
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(ix - 2, iy - 2, iw + 4, ih + 4);
-    ctx.drawImage(grid.canvas, ix, iy, iw, ih);
+    // No partner: a black frame. The friend's page says why (searching, stopped…).
   }
 
   function isShown(el) {
@@ -378,6 +376,112 @@
       f.src.connect(ac.destination);
       for (const o of friends) if (o !== f) f.src.connect(o.mix);
     }
+  }
+
+  // ---------- the site's own buttons ----------
+  // «Старт» and «Далее» are one button; «Стоп» is the other. While the site searches, the Start/Next
+  // button is disabled; while it is stopped, the Stop button is. A passed vote clicks them like a person would.
+
+  const site = {
+    startButton: () => document.querySelector('.buttons__button.start-button'),
+    stopButton: () => document.querySelector('.buttons__button.stop-button'),
+    state() {
+      const start = site.startButton();
+      const stop = site.stopButton();
+      if (!start || !stop) return 'unknown';
+      if (stop.classList.contains('disabled')) return 'stopped';
+      if (start.classList.contains('disabled')) return 'searching';
+      return 'talking';
+    },
+  };
+
+  // ---------- votes: skip the partner, stop the chat ----------
+  // Everyone in the room votes, the host included; more than half of those present wins.
+  // Starting a new search is left to the host: it turns on the host's camera.
+
+  const ACTIONS = ['skip', 'stop'];
+  const votes = { skip: new Set(), stop: new Set() };
+  const voteScope = { skip: null, stop: null };
+  let siteState = 'unknown';
+  let talkSession = 0;
+  let lastAction = null;
+
+  // A vote only counts for the situation it was cast in: a skip for this partner, a stop until the chat stops.
+  function scopeOf(action) {
+    if (action === 'skip') return siteState === 'talking' ? 'talk-' + talkSession : null;
+    return siteState === 'talking' || siteState === 'searching' ? 'active' : null;
+  }
+
+  function updateSiteState() {
+    const now = site.state();
+    if (now === 'talking' && siteState !== 'talking') talkSession += 1;
+    siteState = now;
+    for (const a of ACTIONS) {
+      const scope = scopeOf(a);
+      if (scope !== voteScope[a]) {
+        voteScope[a] = scope;
+        votes[a].clear();
+      }
+    }
+  }
+
+  function inRoom() {
+    return [...state.friends.values()].filter((f) => f.dc && f.dc.readyState === 'open');
+  }
+
+  function needed(people) {
+    return Math.floor(people / 2) + 1;
+  }
+
+  function castVote(who, action, on) {
+    if (!state.enabled || !ACTIONS.includes(action)) return;
+    updateSiteState();
+    if (!voteScope[action]) return;
+    if (on) votes[action].add(who);
+    else votes[action].delete(who);
+    settleVotes();
+    broadcastRoom();
+  }
+
+  function settleVotes() {
+    const present = new Set(['host', ...inRoom().map((f) => f.id)]);
+    for (const a of ACTIONS) {
+      for (const id of [...votes[a]]) if (!present.has(id)) votes[a].delete(id);
+    }
+    for (const a of ACTIONS) {
+      if (!voteScope[a] || votes[a].size < needed(present.size)) continue;
+      votes[a].clear();
+      const button = a === 'stop' ? site.stopButton() : site.startButton();
+      if (button) button.click();
+      lastAction = { action: a, at: Date.now() };
+      const msg = JSON.stringify({ t: 'acted', action: a });
+      for (const f of inRoom()) f.dc.send(msg);
+      return;
+    }
+  }
+
+  // ---------- what every friend's page shows: who is here, what the site is doing, the votes ----------
+
+  let lastRoom = '';
+
+  function roomState() {
+    const people = [{ id: 'host', name: HOST_NAME, host: true }];
+    for (const f of inRoom()) people.push({ id: f.id, name: f.name });
+    return {
+      t: 'room',
+      people,
+      site: siteState,
+      partner: !!partner.video,
+      need: needed(people.length),
+      votes: { skip: [...votes.skip], stop: [...votes.stop] },
+    };
+  }
+
+  function broadcastRoom(force) {
+    const msg = JSON.stringify(roomState());
+    if (!force && msg === lastRoom) return;
+    lastRoom = msg;
+    for (const f of inRoom()) f.dc.send(msg);
   }
 
   // ---------- friends ----------
@@ -474,6 +578,8 @@
       mix: ac.createMediaStreamDestination(),
       queue: [],
       status: 'connecting',
+      viewSender: null,
+      gridSender: null,
     };
     state.friends.set(id, f);
 
@@ -482,10 +588,21 @@
     };
     pc.ondatachannel = (e) => {
       f.dc = e.channel;
+      f.dc.onopen = () => {
+        f.dc.send(JSON.stringify({ t: 'welcome', you: id }));
+        broadcastRoom(true);
+      };
+      f.dc.onclose = () => {
+        settleVotes();
+        broadcastRoom();
+      };
       f.dc.onmessage = (ev) => {
+        if (state.friends.get(id) !== f) return;
         let msg;
         try { msg = JSON.parse(ev.data); } catch (err) { return; }
-        if (msg && msg.t === 'bye' && state.friends.get(id) === f) removeFriend(id);
+        if (!msg) return;
+        if (msg.t === 'bye') removeFriend(id);
+        else if (msg.t === 'vote') castVote(id, msg.action, !!msg.on);
       };
     };
     pc.ontrack = (e) => {
@@ -515,34 +632,59 @@
     try {
       await pc.setRemoteDescription(p.sdp);
       for (const c of f.queue.splice(0)) pc.addIceCandidate(c).catch(() => {});
+      // The friend offers: its camera (we send the partner back), its mic (we send the mix back),
+      // and a receive-only video for the grid.
+      let videos = 0;
       for (const t of pc.getTransceivers()) {
-        if (!t.receiver.track) continue;
-        const isVideo = t.receiver.track.kind === 'video';
-        await t.sender.replaceTrack(isVideo ? view.track : f.mix.stream.getAudioTracks()[0]);
-        t.direction = 'sendrecv';
+        const kind = t.receiver.track && t.receiver.track.kind;
+        if (kind === 'audio') {
+          await t.sender.replaceTrack(f.mix.stream.getAudioTracks()[0]);
+          t.direction = 'sendrecv';
+        } else if (kind === 'video' && videos === 0) {
+          await t.sender.replaceTrack(view.track);
+          t.direction = 'sendrecv';
+          f.viewSender = t.sender;
+          videos += 1;
+        } else if (kind === 'video' && videos === 1) {
+          await t.sender.replaceTrack(grid.track);
+          t.direction = 'sendonly';
+          f.gridSender = t.sender;
+          videos += 1;
+        }
       }
       await pc.setLocalDescription(await pc.createAnswer());
       sendAnswer(id, f.connectionId, pc.localDescription);
       rewireAudio();
-      applyViewBitrates();
+      applyBitrates();
     } catch (err) {
       removeFriend(id);
     }
   }
 
-  // The host uploads the partner view to every friend, so split one upload budget between them.
-  function applyViewBitrates() {
+  // The host uploads the partner and the grid to every friend, so split one upload budget between them.
+  function applyBitrates() {
     const n = Math.max(1, state.friends.size);
-    const maxBitrate = Math.round(Math.max(VIEW_MIN_BPS, Math.min(VIEW_MAX_BPS, VIEW_BUDGET_BPS / n)));
+    const share = (budget, min, max) => Math.round(Math.max(min, Math.min(max, budget / n)));
+    const partnerCopy = { maxBitrate: share(VIEW_BUDGET_BPS, VIEW_MIN_BPS, VIEW_MAX_BPS) };
+    const gridCopy = {
+      maxBitrate: share(GRID_COPY_BUDGET_BPS, GRID_COPY_MIN_BPS, GRID_COPY_MAX_BPS),
+      scaleResolutionDownBy: 2,
+      maxFramerate: 15,
+    };
     for (const f of state.friends.values()) {
-      const sender = f.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-      if (!sender) continue;
-      const params = sender.getParameters();
-      if (!params.encodings || !params.encodings.length) continue;
-      if (params.encodings[0].maxBitrate === maxBitrate) continue;
-      params.encodings[0].maxBitrate = maxBitrate;
-      sender.setParameters(params).catch(() => {});
+      setEncoding(f.viewSender, partnerCopy);
+      setEncoding(f.gridSender, gridCopy);
     }
+  }
+
+  function setEncoding(sender, wanted) {
+    if (!sender) return;
+    const params = sender.getParameters();
+    if (!params.encodings || !params.encodings.length) return;
+    const enc = params.encodings[0];
+    if (Object.keys(wanted).every((k) => enc[k] === wanted[k])) return;
+    Object.assign(enc, wanted);
+    sender.setParameters(params).catch(() => {});
   }
 
   // reason 'kicked' is told to the friend so it stops reconnecting.
@@ -557,7 +699,9 @@
     if (f.video) f.video.srcObject = null;
     if (f.audioEl) f.audioEl.srcObject = null;
     rewireAudio();
-    applyViewBitrates();
+    applyBitrates();
+    settleVotes();
+    broadcastRoom();
   }
 
   function cleanName(n) {
@@ -573,6 +717,14 @@
       hostCam: !!(host.videoTrack && host.videoTrack.readyState === 'live'),
       inUse: handedOut.some((t) => t.readyState === 'live'),
       partner: !!partner.video,
+      site: siteState,
+      need: needed(1 + inRoom().length),
+      votes: Object.fromEntries(ACTIONS.map((a) => [a, {
+        count: votes[a].size,
+        me: votes[a].has('host'),
+        open: !!voteScope[a],
+      }])),
+      lastAction,
       max: MAX_FRIENDS,
       friends: [...state.friends.values()].map((f) => ({
         id: f.id,

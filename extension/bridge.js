@@ -54,6 +54,10 @@
       post({ type: 'kick', friendId: msg.friendId });
       sendResponse({ ok: true });
     }
+    if (msg.type === 'vote') {
+      post({ type: 'vote', action: msg.action, on: !!msg.on });
+      sendResponse({ ok: true });
+    }
     return false;
   });
 })();

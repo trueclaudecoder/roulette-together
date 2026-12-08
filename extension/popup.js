@@ -50,6 +50,14 @@ async function init() {
     if ($('enabled').checked) chrome.tabs.reload(tab.id);
   };
 
+  for (const action of ['skip', 'stop']) {
+    $('vote-' + action).onclick = async (e) => {
+      const on = !e.currentTarget.classList.contains('on');
+      try { await chrome.tabs.sendMessage(tab.id, { type: 'vote', action, on }); } catch (err) { /* page gone */ }
+      refresh();
+    };
+  }
+
   refresh();
   setInterval(refresh, 1000);
 }
@@ -86,12 +94,35 @@ const FRIEND_STATUS = {
   disconnected: 'связь прервалась…',
 };
 
+const SITE_TEXT = {
+  talking: 'Идёт разговор. Скип — следующий собеседник, Стоп — закончить.',
+  searching: 'Сайт ищет собеседника. Стоп — прекратить поиск.',
+  stopped: 'Поиск остановлен. Новый поиск начинаете вы: кнопкой «Старт» на сайте.',
+  unknown: 'Не нашли кнопки сайта «Старт» и «Стоп» на этой странице.',
+};
+
+function renderVotes(st) {
+  $('voting').hidden = !st.votes;
+  if (!st.votes) return;
+  $('need').textContent = `· нужно ${st.need}`;
+  for (const action of ['skip', 'stop']) {
+    const v = st.votes[action];
+    const b = $('vote-' + action);
+    b.disabled = !v.open;
+    b.classList.toggle('on', v.me);
+    b.querySelector('b').textContent = `${v.count}/${st.need}`;
+    b.title = v.me ? 'Снять свой голос' : 'Проголосовать';
+  }
+  $('site-state').textContent = SITE_TEXT[st.site] || '';
+}
+
 function render(st) {
   const status = $('status');
   const friends = $('friends');
   status.replaceChildren();
   friends.replaceChildren();
   $('count').textContent = '';
+  renderVotes(st.enabled && !st.error ? st : {});
 
   if (st.error) {
     status.append(item('warn', 'Страница ещё не готова. Если вы только что установили расширение — обновите вкладку.'));

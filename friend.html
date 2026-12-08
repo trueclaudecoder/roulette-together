@@ -3,71 +3,185 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Вместе в рулетке — вход для друга</title>
+<title>Вместе в рулетке</title>
 <style>
   :root {
     color-scheme: dark;
-    --bg: #111318;
-    --panel: #1b1e25;
+    --bg: #0e1014;
+    --panel: #171a21;
+    --raised: #20242d;
     --line: #2a2f3a;
     --text: #e8eaf0;
     --muted: #9aa1ae;
     --accent: #4f8cff;
+    --red: #e5484d;
     --ok: #4cd38a;
     --bad: #ff6b6b;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
 
-  .join { max-width: 380px; margin: 10vh auto 0; padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .sub { color: var(--muted); margin: 0 0 8px; }
-  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
-  input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: #0d0f13; color: var(--text); font: inherit; font-size: 16px; }
-  #room { letter-spacing: 0.25em; text-transform: uppercase; font-weight: 600; }
-  button { cursor: pointer; border: 0; border-radius: 8px; padding: 10px 14px; font: inherit; background: var(--accent); color: #fff; }
-  button:disabled { opacity: 0.6; cursor: default; }
-  button.secondary { background: #2a2f3a; color: var(--text); }
+  button, .button { cursor: pointer; border: 0; border-radius: 10px; padding: 10px 14px; font: inherit; background: var(--accent); color: #fff; text-decoration: none; display: inline-block; text-align: center; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button:focus-visible, .button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button.danger { background: #3a2026; color: #ffb3b3; }
-  .join button { width: 100%; margin-top: 20px; padding: 12px; }
+
+  /* ---------- start, join, host screens ---------- */
+  .screen { max-width: 430px; margin: 9vh auto 24px; padding: 0 16px; }
+  .card { padding: 26px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 8px; }
+  .choices { display: grid; gap: 12px; margin-top: 22px; }
+  .choice { display: grid; gap: 3px; text-align: left; padding: 16px 18px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; }
+  .choice:hover { border-color: var(--accent); }
+  .choice b { font-size: 16px; }
+  .choice span { color: var(--muted); font-size: 13px; }
+  .back { background: none; color: var(--muted); padding: 0; margin-bottom: 14px; }
+  .back:hover { color: var(--text); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
+  input { width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: #0b0d11; color: var(--text); font: inherit; font-size: 16px; }
+  #room { letter-spacing: 0.25em; text-transform: uppercase; font-weight: 600; }
+  .wide { width: 100%; margin-top: 20px; padding: 12px; }
   .error { color: var(--bad); margin-top: 12px; min-height: 1.2em; }
   .note { font-size: 13px; color: var(--muted); margin: 16px 0 0; }
+  .steps { padding-left: 20px; margin: 16px 0 0; }
+  .steps li { margin-bottom: 8px; }
+  code { background: #0b0d11; padding: 1px 5px; border-radius: 5px; font-size: 13px; }
 
-  .call { display: none; height: 100%; flex-direction: column; }
-  .stage { position: relative; flex: 1; min-height: 0; background: #000; }
-  #main { width: 100%; height: 100%; object-fit: contain; background: #000; cursor: pointer; }
-  #self { position: absolute; left: 16px; bottom: 16px; width: 200px; aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); border-radius: 10px; border: 2px solid #ffffff33; background: #222; }
-  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--line); }
-  #status { flex: 1; min-width: 200px; color: var(--muted); }
+  /* ---------- the chat ---------- */
+  .call { height: 100%; display: flex; flex-direction: column; }
+  .stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
+  .panel { position: relative; min-height: 0; background: #000; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .panel video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #partner-panel { cursor: pointer; }
+  #self { transform: scaleX(-1); }
+  #us-panel.has-grid #self { display: none; }
+  #us-panel:not(.has-grid) #grid { visibility: hidden; }
+  .tag { position: absolute; z-index: 2; left: 12px; top: 12px; padding: 4px 10px; border-radius: 999px; background: #000000a0; color: #fff; font-size: 13px; pointer-events: none; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 28px; text-align: center; color: var(--muted); background: #0b0d11; }
+  .overlay p { margin: 0; max-width: 340px; font-size: 16px; }
+  .overlay.bad p { color: var(--bad); }
+  .spinner { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #ffffff1f; border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .toast { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 9px 16px; border-radius: 10px; background: #1f2a44; border: 1px solid #34548f; color: #fff; box-shadow: 0 6px 24px #0008; }
+
+  .bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 12px 18px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  .left { justify-self: start; min-width: 0; }
+  #status { color: var(--muted); font-size: 14px; }
   #status.ok { color: var(--ok); }
   #status.bad { color: var(--bad); }
+  .people { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .person { padding: 3px 10px; border-radius: 999px; background: var(--raised); font-size: 12px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .person.me { box-shadow: inset 0 0 0 1px var(--accent); }
+
+  .center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .votes { display: flex; gap: 10px; }
+  .vote { min-width: 160px; display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 14px 22px; border-radius: 12px; font-size: 17px; font-weight: 700; }
+  .vote .count { font-variant-numeric: tabular-nums; font-weight: 600; opacity: 0.85; }
+  .vote.skip { background: #1d2c4a; color: #cfe0ff; box-shadow: inset 0 0 0 1px #34548f; }
+  .vote.skip.on { background: var(--accent); color: #fff; box-shadow: none; }
+  .vote.stop { background: #3a1d22; color: #ffc9c9; box-shadow: inset 0 0 0 1px #7a3540; }
+  .vote.stop.on { background: var(--red); color: #fff; box-shadow: none; }
+  #vote-info { min-height: 1.4em; color: var(--muted); font-size: 13px; text-align: center; }
+
+  .right { justify-self: end; display: flex; align-items: center; gap: 8px; }
+  .icon { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--text); }
+  .icon svg { width: 22px; height: 22px; }
+  .icon .slash { display: none; }
+  .icon.off { background: #3a2026; color: #ffb3b3; }
+  .icon.off .slash { display: inline; }
+
+  @media (max-width: 820px), (orientation: portrait) {
+    .stage { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    .bar { grid-template-columns: 1fr; justify-items: center; gap: 10px; }
+    .left, .right { justify-self: center; text-align: center; }
+    .people { justify-content: center; }
+    .vote { min-width: 130px; }
+  }
 </style>
 </head>
 <body>
 
-<section class="join" id="join">
+<section class="screen" id="start">
   <h1>Вместе в рулетке</h1>
-  <p class="sub">Подключение к другу, который ведёт видеочат. Собеседник увидит вас в общей сетке.</p>
-  <label for="name">Ваше имя</label>
-  <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например, Саша">
-  <label for="room">Код от ведущего</label>
-  <input id="room" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
-  <button id="go">Подключиться</button>
-  <div class="error" id="join-error"></div>
-  <p class="note">Браузер попросит доступ к камере и микрофону. Наденьте наушники, иначе собеседник услышит эхо.</p>
+  <p class="sub">Видеочат со случайными людьми — всей компанией. Собеседник видит вас всех в одной сетке.</p>
+  <div class="choices">
+    <button class="choice" id="choose-join"><b>Войти по коду</b><span>Друг уже создал комнату и прислал код</span></button>
+    <button class="choice" id="choose-host"><b>Создать комнату</b><span>Вы ведёте чат: нужен Chrome с расширением</span></button>
+  </div>
 </section>
 
-<section class="call" id="call">
-  <div class="stage">
-    <video id="main" autoplay playsinline></video>
-    <video id="self" autoplay playsinline muted></video>
+<section class="screen" id="join" hidden>
+  <button class="back">← Назад</button>
+  <div class="card">
+    <h1>Войти по коду</h1>
+    <p class="sub">Собеседник увидит вас в общей сетке, а вы — его.</p>
+    <label for="name">Ваше имя</label>
+    <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например, Саша">
+    <label for="room">Код от ведущего</label>
+    <input id="room" maxlength="6" autocomplete="off" spellcheck="false" placeholder="ABC123">
+    <button id="go" class="wide">Подключиться</button>
+    <div class="error" id="join-error"></div>
+    <p class="note">Браузер попросит доступ к камере и микрофону. Наденьте наушники, иначе собеседник услышит эхо.</p>
   </div>
+</section>
+
+<section class="screen" id="host" hidden>
+  <button class="back">← Назад</button>
+  <div class="card">
+    <h1>Создать комнату</h1>
+    <p class="sub">Комнату создаёт тот, кто ведёт видеочат: у него в Chrome стоит расширение «Вместе в рулетке».</p>
+    <ol class="steps">
+      <li>Установите расширение из папки <b>extension</b>: откройте <code>chrome://extensions</code>, включите «Режим разработчика» и нажмите «Загрузить распакованное расширение».</li>
+      <li>Откройте chatruletka.com, нажмите значок расширения и включите «Групповой режим».</li>
+      <li>Отправьте друзьям этот файл и код из окна расширения.</li>
+      <li>Нажмите «Старт» на сайте. За «Скип» и «Стоп» вы голосуете в окне расширения.</li>
+    </ol>
+    <a class="button wide" href="https://chatruletka.com/" target="_blank" rel="noopener">Открыть chatruletka.com</a>
+  </div>
+</section>
+
+<section class="call" id="call" hidden>
+  <div class="stage">
+    <div class="panel" id="partner-panel">
+      <video id="partner" autoplay playsinline muted></video>
+      <div class="tag">Собеседник</div>
+      <div class="overlay" id="partner-note">
+        <div class="spinner" id="spinner"></div>
+        <p id="partner-text">…</p>
+      </div>
+    </div>
+    <div class="panel" id="us-panel">
+      <video id="grid" autoplay playsinline muted></video>
+      <video id="self" autoplay playsinline muted></video>
+      <div class="tag">Вы — так вас видит собеседник</div>
+    </div>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </div>
+  <audio id="sound" autoplay></audio>
   <div class="bar">
-    <span id="status">…</span>
-    <button id="mic" class="secondary">Микрофон: вкл</button>
-    <button id="cam" class="secondary">Камера: вкл</button>
-    <button id="leave" class="danger">Выйти</button>
+    <div class="left">
+      <div id="status">…</div>
+      <div class="people" id="people"></div>
+    </div>
+    <div class="center">
+      <div class="votes">
+        <button class="vote skip" id="vote-skip" disabled><span>Скип</span><span class="count"></span></button>
+        <button class="vote stop" id="vote-stop" disabled><span>Стоп</span><span class="count"></span></button>
+      </div>
+      <div id="vote-info"></div>
+    </div>
+    <div class="right">
+      <button class="icon" id="mic" title="Выключить микрофон" aria-label="Микрофон" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4"/><path class="slash" d="M3 3l18 18"/></svg>
+      </button>
+      <button class="icon" id="cam" title="Выключить камеру" aria-label="Камера" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/><path class="slash" d="M3 3l18 18"/></svg>
+      </button>
+      <button class="danger" id="leave">Выйти</button>
+    </div>
   </div>
 </section>
 
@@ -87,6 +201,11 @@
     },
   ];
   const MAX_RETRIES = 12;
+  const IN_ROOM = 'Вы в комнате';
+  const ACTED_TEXT = {
+    skip: 'Большинство за скип — ищем следующего собеседника',
+    stop: 'Большинство за стоп — разговор закончен',
+  };
 
   const $ = (id) => document.getElementById(id);
 
@@ -97,6 +216,8 @@
   let connectionId = '';
   let hostId = '';
   let myName = '';
+  let myId = '';
+  let room = null;      // the last room state the host sent
   let gotAnswer = false;
   let answerTimer = 0;
   let retryTimer = 0;
@@ -104,11 +225,26 @@
   let started = false;
   let stopped = false;
   let queue = [];
+  let toastTimer = 0;
 
-  // ---------- join screen ----------
+  // ---------- start, join, host screens ----------
+
+  function show(screen) {
+    for (const id of ['start', 'join', 'host', 'call']) $(id).hidden = id !== screen;
+  }
 
   try { $('name').value = localStorage.getItem('rtg-name') || ''; } catch (err) { /* storage blocked */ }
-  $('room').value = cleanRoom(new URLSearchParams(location.search).get('room') || '');
+  const linkRoom = cleanRoom(new URLSearchParams(location.search).get('room') || '');
+  $('room').value = linkRoom;
+  show(linkRoom ? 'join' : 'start');
+
+  $('choose-join').onclick = () => {
+    show('join');
+    ($('name').value ? $('room') : $('name')).focus();
+  };
+  $('choose-host').onclick = () => show('host');
+  for (const b of document.querySelectorAll('.back')) b.onclick = () => show('start');
+
   $('room').addEventListener('input', () => { $('room').value = cleanRoom($('room').value); });
   for (const id of ['name', 'room']) {
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
@@ -126,8 +262,8 @@
   async function join() {
     if ($('go').disabled) return;
     myName = $('name').value.trim().slice(0, 24) || 'Друг';
-    const room = cleanRoom($('room').value);
-    if (room.length !== 6) {
+    const code = cleanRoom($('room').value);
+    if (code.length !== 6) {
       $('join-error').textContent = 'Код — 6 букв и цифр. Его показывает расширение у ведущего.';
       return;
     }
@@ -144,20 +280,105 @@
       $('join-error').textContent = `Нет доступа к камере или микрофону (${err.name}). Разрешите доступ в адресной строке и попробуйте снова.`;
       return;
     }
-    $('join').style.display = 'none';
-    $('call').style.display = 'flex';
+    show('call');
     $('self').srcObject = local;
-    hostId = 'rtg-host-' + room;
+    hostId = 'rtg-host-' + code;
     setStatus('Подключаемся к серверу соединений…');
     signal = connectSignal('rtg-f-' + randomId(), { status: onSignalStatus, message: onSignal });
   }
 
-  // ---------- call ----------
+  // ---------- what the chat screen shows ----------
+
+  let conn = { text: '…', kind: '' };
 
   function setStatus(text, kind) {
+    conn = { text, kind: kind || '' };
     $('status').textContent = text;
-    $('status').className = kind || '';
+    $('status').className = conn.kind;
+    render();
   }
+
+  function isLive() {
+    return !!(pc && pc.connectionState === 'connected' && dc && dc.readyState === 'open' && room);
+  }
+
+  function canVote(action) {
+    if (!isLive()) return false;
+    return action === 'skip' ? room.site === 'talking' : room.site === 'talking' || room.site === 'searching';
+  }
+
+  function nameOf(id) {
+    if (id === myId) return 'вы';
+    const p = room.people.find((x) => x.id === id);
+    return p ? p.name : '?';
+  }
+
+  function render() {
+    const live = isLive();
+
+    // Left panel: the partner, or why there is none.
+    let text = '';
+    let spin = false;
+    if (!live) {
+      text = conn.kind === 'ok' ? 'Получаем данные комнаты…' : conn.text;
+      spin = conn.kind !== 'bad' && !stopped;
+    } else if (room.site === 'talking' && !room.partner) {
+      text = 'Соединяемся с собеседником…';
+      spin = true;
+    } else if (room.site === 'searching') {
+      text = 'Ищем собеседника…';
+      spin = true;
+    } else if (room.site === 'stopped') {
+      text = 'Поиск остановлен. Новый поиск начинает ведущий — кнопкой «Старт» на сайте.';
+    } else if (room.site !== 'talking') {
+      text = 'Ведущий ещё не открыл видеочат на сайте.';
+    }
+    $('partner-note').hidden = !text;
+    $('partner-note').classList.toggle('bad', !live && conn.kind === 'bad');
+    $('partner-text').textContent = text;
+    $('spinner').hidden = !spin;
+
+    // Vote buttons.
+    for (const action of ['skip', 'stop']) {
+      const b = $('vote-' + action);
+      const list = live ? room.votes[action] : [];
+      b.disabled = !canVote(action);
+      b.classList.toggle('on', list.includes(myId));
+      b.querySelector('.count').textContent = live ? `${list.length}/${room.need}` : '';
+      b.title = list.includes(myId) ? 'Снять свой голос' : 'Проголосовать';
+    }
+    let info = '';
+    if (live) {
+      const parts = [];
+      if (room.votes.skip.length) parts.push('за скип: ' + room.votes.skip.map(nameOf).join(', '));
+      if (room.votes.stop.length) parts.push('за стоп: ' + room.votes.stop.map(nameOf).join(', '));
+      info = parts.length
+        ? parts.join(' · ')
+        : `Решает большинство: ${room.need} из ${room.people.length}`;
+    }
+    $('vote-info').textContent = info;
+
+    // Who is in the room.
+    const people = $('people');
+    people.replaceChildren();
+    if (live) {
+      for (const p of room.people) {
+        const chip = document.createElement('span');
+        chip.className = 'person' + (p.id === myId ? ' me' : '');
+        chip.textContent = p.id === myId ? `${p.name} (вы)` : p.name;
+        people.append(chip);
+      }
+    }
+  }
+
+  function toast(text) {
+    $('toast').textContent = text;
+    $('toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3000);
+  }
+
+  // ---------- call ----------
 
   function onSignalStatus(s) {
     if (s === 'online') {
@@ -165,8 +386,11 @@
         started = true;
         call();
       } else if (pc && pc.connectionState === 'connected') {
-        setStatus('Вы в комнате. Собеседник видит вас в общей сетке.', 'ok');
-      } else if (!pc && !retryTimer && !stopped) {
+        setStatus(IN_ROOM, 'ok');
+      } else if (pc && gotAnswer) {
+        setStatus('Соединяемся с ведущим…');
+      } else if (!retryTimer && !stopped) {
+        // The offer may have been lost while the server was away: send a fresh one.
         call();
       }
     } else if (s === 'reconnecting') {
@@ -190,24 +414,41 @@
       sendEncodings: [{ maxBitrate: 600000 }],
     });
     pc.addTransceiver(local.getAudioTracks()[0], { direction: 'sendrecv' });
+    // The grid exactly as the partner sees it (for the right-hand panel).
+    const gridT = pc.addTransceiver('video', { direction: 'recvonly' });
 
-    // Control messages from the host: the room is full, you were removed, the host left.
-    dc = pc.createDataChannel('rtg');
-    dc.onmessage = (e) => {
+    // Control messages with the host: room state and votes; the room is full, you were removed, the host left.
+    const thisDc = pc.createDataChannel('rtg');
+    dc = thisDc;
+    thisDc.onopen = () => { if (pc === thisPc) render(); };
+    thisDc.onmessage = (e) => {
       if (pc !== thisPc) return;
       let msg;
       try { msg = JSON.parse(e.data); } catch (err) { return; }
+      if (!msg) return;
       if (msg.t === 'full') stop('Комната полна: свободных мест у ведущего нет.');
       else if (msg.t === 'kicked') stop('Ведущий убрал вас из комнаты.');
       else if (msg.t === 'bye') retry('Ведущий отключился.');
+      else if (msg.t === 'welcome') myId = String(msg.you || '');
+      else if (msg.t === 'room' && Array.isArray(msg.people) && msg.votes) {
+        room = msg;
+        render();
+      } else if (msg.t === 'acted' && ACTED_TEXT[msg.action]) {
+        toast(ACTED_TEXT[msg.action]);
+      }
     };
 
-    const remote = new MediaStream();
     pc.ontrack = (e) => {
-      remote.addTrack(e.track);
-      const v = $('main');
-      if (v.srcObject !== remote) v.srcObject = remote;
-      v.play().catch(() => setStatus('Нажмите на экран, чтобы включить звук'));
+      if (pc !== thisPc) return;
+      const s = new MediaStream([e.track]);
+      if (e.transceiver === gridT) {
+        $('grid').srcObject = s;
+      } else if (e.track.kind === 'video') {
+        $('partner').srcObject = s;
+      } else {
+        $('sound').srcObject = s;
+        $('sound').play().catch(() => setStatus('Нажмите на экран, чтобы включить звук'));
+      }
     };
     const cid = connectionId;
     pc.onicecandidate = (e) => {
@@ -218,7 +459,7 @@
       const st = thisPc.connectionState;
       if (st === 'connected') {
         retries = 0;
-        setStatus('Вы в комнате. Собеседник видит вас в общей сетке.', 'ok');
+        setStatus(IN_ROOM, 'ok');
       } else if (st === 'disconnected') {
         setStatus('Связь с ведущим нестабильна…', 'bad');
       } else if (st === 'failed') {
@@ -257,7 +498,7 @@
         return;
       }
       for (const c of queue.splice(0)) thisPc.addIceCandidate(c).catch(() => {});
-      setStatus('Соединяемся…');
+      setStatus('Соединяемся с ведущим…');
     } else if (m.type === 'CANDIDATE' && p.candidate && p.connectionId === connectionId) {
       if (pc.remoteDescription) pc.addIceCandidate(p.candidate).catch(() => {});
       else queue.push(p.candidate);
@@ -298,24 +539,39 @@
       try { pc.close(); } catch (err) { /* already closed */ }
       pc = null;
     }
-    $('main').srcObject = null;
+    dc = null;
+    room = null;
+    for (const id of ['partner', 'grid', 'sound']) $(id).srcObject = null;
+    $('us-panel').classList.remove('has-grid');
+    render();
   }
 
   // ---------- controls ----------
 
-  $('main').onclick = () => $('main').play().catch(() => {});
+  // The right panel shows our own camera until the host's grid arrives.
+  $('grid').addEventListener('playing', () => $('us-panel').classList.add('has-grid'));
 
-  $('mic').onclick = () => {
-    const t = local.getAudioTracks()[0];
-    t.enabled = !t.enabled;
-    $('mic').textContent = 'Микрофон: ' + (t.enabled ? 'вкл' : 'выкл');
+  // If the browser blocked sound, any click on the partner starts it.
+  $('partner-panel').onclick = () => {
+    $('sound').play().then(() => { if (isLive()) setStatus(IN_ROOM, 'ok'); }).catch(() => {});
   };
 
-  $('cam').onclick = () => {
-    const t = local.getVideoTracks()[0];
-    t.enabled = !t.enabled;
-    $('cam').textContent = 'Камера: ' + (t.enabled ? 'вкл' : 'выкл');
-  };
+  for (const action of ['skip', 'stop']) {
+    $('vote-' + action).onclick = () => {
+      if (!canVote(action)) return;
+      const on = !room.votes[action].includes(myId);
+      dc.send(JSON.stringify({ t: 'vote', action, on }));
+    };
+  }
+
+  function toggle(button, track, what) {
+    track.enabled = !track.enabled;
+    button.classList.toggle('off', !track.enabled);
+    button.setAttribute('aria-pressed', String(track.enabled));
+    button.title = (track.enabled ? 'Выключить ' : 'Включить ') + what;
+  }
+  $('mic').onclick = () => toggle($('mic'), local.getAudioTracks()[0], 'микрофон');
+  $('cam').onclick = () => toggle($('cam'), local.getVideoTracks()[0], 'камеру');
 
   $('leave').onclick = () => {
     leave();
