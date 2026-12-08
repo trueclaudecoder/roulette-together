@@ -6,6 +6,8 @@
   const TO_PAGE = 'rtg:to-page';
   const TO_BRIDGE = 'rtg:to-bridge';
   const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  // The page may only save the grid layout, and only one of these. Keep in sync with page.js.
+  const LAYOUTS = ['grid', 'focus', 'pip'];
 
   const post = (m) => window.postMessage({ channel: TO_PAGE, ...m }, location.origin);
   const pending = new Map();
@@ -15,7 +17,7 @@
     return Array.from(bytes, (b) => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
   }
 
-  const ready = chrome.storage.local.get({ enabled: false, room: '', overlay: true }).then(async (cfg) => {
+  const ready = chrome.storage.local.get({ enabled: false, room: '', overlay: true, layout: 'grid' }).then(async (cfg) => {
     if (!cfg.room) {
       cfg.room = newRoom();
       await chrome.storage.local.set({ room: cfg.room });
@@ -28,6 +30,10 @@
     if (e.source !== window || !e.data || e.data.channel !== TO_BRIDGE) return;
     if (e.data.type === 'hello') {
       ready.then((cfg) => post({ type: 'config', config: cfg }));
+    } else if (e.data.type === 'save' && LAYOUTS.includes(e.data.layout)) {
+      const layout = e.data.layout;
+      ready.then((cfg) => { cfg.layout = layout; });
+      chrome.storage.local.set({ layout });
     } else if (e.data.type === 'state') {
       const reply = pending.get(e.data.id);
       if (reply) {

@@ -4,6 +4,7 @@
  *
  * Когда групповой режим включён:
  *  1. Сайт просит камеру и микрофон и получает вместо них сетку «ведущий + друзья» и общий звук.
+ *     Раскладку сетки и порядок плиток выбирает ведущий.
  *  2. Друзья подключаются к ведущему по WebRTC; сигнальный сервер — бесплатный облачный PeerJS.
  *  3. Друзьям уходят видео и звук собеседника и уменьшенная копия сетки.
  *  4. «Скип» и «Стоп» решаются голосованием: когда большинство за, скрипт нажимает кнопку сайта.
@@ -31,6 +32,8 @@
   ];
 
   const MAX_FRIENDS = 8;  // 9 people in the grid, 3×3
+  // Grid layouts the host can pick: equal tiles, one big with a row of small ones, one over the whole frame.
+  const LAYOUTS = ['grid', 'focus', 'pip'];
   // What the partner sees: bigger than a usual camera so faces stay large in a 3×3 grid.
   const GRID_W = 960;
   const GRID_H = 720;
@@ -56,6 +59,7 @@
     room: '',
     signal: 'off',
     overlay: true,
+    layout: 'grid',
     friends: new Map(),
   };
 
@@ -72,6 +76,7 @@
     state.enabled = !!cfg.enabled;
     state.room = String(cfg.room || '');
     state.overlay = cfg.overlay !== false;
+    state.layout = LAYOUTS.includes(cfg.layout) ? cfg.layout : 'grid';
     if (state.enabled && state.room) {
       initMedia();
       startSignal();
@@ -232,10 +237,16 @@
 
   // ---------- drawing ----------
 
-  // 1 → full frame, 2 → side by side, then rows of ceil(√n) tiles (2×2, 3×2, 3×3);
-  // an incomplete last row is centred.
-  function layout(n) {
+  // Where each tile goes, in grid pixels [x, y, w, h]. In 'focus' and 'pip' the first tile is the big one.
+  function layoutCells(kind, n) {
     if (n <= 1) return [[0, 0, GRID_W, GRID_H]];
+    if (kind === 'focus') return focusCells(n - 1);
+    if (kind === 'pip') return pipCells(n - 1);
+    return equalCells(n);
+  }
+
+  // 2 → side by side, then rows of ceil(√n) tiles (2×2, 3×2, 3×3); an incomplete last row is centred.
+  function equalCells(n) {
     if (n === 2) return [[0, 0, GRID_W / 2, GRID_H], [GRID_W / 2, 0, GRID_W / 2, GRID_H]];
     const cols = Math.ceil(Math.sqrt(n));
     const rows = Math.ceil(n / cols);
@@ -251,6 +262,36 @@
     return cells;
   }
 
+  // One big on top, the other `small` in a centred row under it (4:3 tiles for up to four).
+  function focusCells(small) {
+    const stripH = GRID_H / 4;
+    const w = GRID_W / Math.max(4, small);
+    const left = (GRID_W - small * w) / 2;
+    const cells = [[0, 0, GRID_W, GRID_H - stripH]];
+    for (let i = 0; i < small; i++) cells.push([left + i * w, GRID_H - stripH, w, stripH]);
+    return cells;
+  }
+
+  // One over the whole frame, the other `small` in the bottom-right corner, in one or two rows.
+  function pipCells(small) {
+    const rows = small > 4 ? 2 : 1;
+    const w = rows === 2 ? 160 : 192;
+    const h = (w * 3) / 4;
+    const margin = 16;
+    const gap = 8;
+    const perRow = Math.ceil(small / rows);
+    const cells = [[0, 0, GRID_W, GRID_H]];
+    for (let i = 0; i < small; i++) {
+      const row = Math.floor(i / perRow);
+      const inRow = row === rows - 1 ? small - perRow * (rows - 1) : perRow;
+      const col = i % perRow;
+      const x = GRID_W - margin - inRow * w - (inRow - 1) * gap + col * (w + gap);
+      const y = GRID_H - margin - (rows - row) * h - (rows - row - 1) * gap;
+      cells.push([x, y, w, h]);
+    }
+    return cells;
+  }
+
   function drawCover(ctx, v, x, y, w, h) {
     const vw = v.videoWidth;
     const vh = v.videoHeight;
@@ -260,25 +301,54 @@
     ctx.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, x, y, w, h);
   }
 
-  function tiles() {
-    const list = [];
-    if (host.video && host.video.videoWidth) list.push(host.video);
+  // The order of tiles is the host's: ids, 'host' for the host. Newcomers go to the end.
+  // A friend who leaves keeps the place in case the same connection comes back.
+  let gridOrder = ['host'];
+
+  // Who is in the grid now, in the host's order, with their place: [{ id, name, video, rect }].
+  function gridPlan() {
+    const people = [];
+    if (host.video && host.video.videoWidth) people.push({ id: 'host', name: HOST_NAME, video: host.video });
     for (const f of state.friends.values()) {
-      if (f.video && f.video.videoWidth) list.push(f.video);
+      if (f.video && f.video.videoWidth) people.push({ id: f.id, name: f.name, video: f.video });
     }
-    return list.slice(0, MAX_FRIENDS + 1);
+    for (const p of people) if (!gridOrder.includes(p.id)) gridOrder.push(p.id);
+    people.sort((a, b) => gridOrder.indexOf(a.id) - gridOrder.indexOf(b.id));
+    const list = people.slice(0, MAX_FRIENDS + 1);
+    const cells = layoutCells(state.layout, list.length);
+    list.forEach((p, i) => { p.rect = cells[i]; });
+    return list;
+  }
+
+  function swapTiles(a, b) {
+    const i = gridOrder.indexOf(a);
+    const j = gridOrder.indexOf(b);
+    if (i < 0 || j < 0 || i === j) return;
+    [gridOrder[i], gridOrder[j]] = [gridOrder[j], gridOrder[i]];
+  }
+
+  function setLayout(kind) {
+    if (!LAYOUTS.includes(kind) || kind === state.layout) return;
+    state.layout = kind;
+    // bridge.js remembers it for the next visit.
+    window.postMessage({ channel: TO_BRIDGE, type: 'save', layout: kind }, location.origin);
   }
 
   function drawGrid() {
     const { ctx } = grid;
-    const vids = tiles();
+    const plan = gridPlan();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, GRID_W, GRID_H);
-    const cells = layout(vids.length);
-    const gap = vids.length > 1 ? 1 : 0;
-    vids.forEach((v, i) => {
-      const [x, y, w, h] = cells[i];
-      drawCover(ctx, v, x + gap, y + gap, w - 2 * gap, h - 2 * gap);
+    const pip = state.layout === 'pip';
+    const gap = plan.length > 1 && !pip ? 1 : 0;
+    plan.forEach((t, i) => {
+      const [x, y, w, h] = t.rect;
+      if (pip && i > 0) {
+        // A light frame so the small windows stand out on the big picture.
+        ctx.fillStyle = '#ffffffd0';
+        ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+      }
+      drawCover(ctx, t.video, x + gap, y + gap, w - 2 * gap, h - 2 * gap);
     });
   }
 
@@ -514,6 +584,7 @@
       need: room.need,
       votes: room.votes,
       lastAction,
+      layout: state.layout,
     };
   }
 
@@ -526,6 +597,10 @@
       isShown,
       filterOf: cssFilterChain,
       vote: (action, on) => castVote('host', action, on),
+      gridSize: [GRID_W, GRID_H],
+      gridPlan: () => gridPlan().map(({ id, name, rect }) => ({ id, name, rect })),
+      setLayout,
+      swap: swapTiles,
       // Start is the host's own button, like on the site: it turns the host's camera on.
       start() {
         updateSiteState();
@@ -754,6 +829,9 @@
     if (f.src) disconnect(f.src);
     if (f.video) f.video.srcObject = null;
     if (f.audioEl) f.audioEl.srcObject = null;
+    if (gridOrder.length > 4 * (MAX_FRIENDS + 1)) {
+      gridOrder = gridOrder.filter((x) => x === 'host' || state.friends.has(x));
+    }
     rewireAudio();
     applyBitrates();
     settleVotes();
@@ -768,6 +846,7 @@
     return {
       enabled: state.enabled,
       overlay: state.overlay,
+      layout: state.layout,
       room: state.room,
       signal: state.signal,
       audio: ac ? ac.state : 'off',

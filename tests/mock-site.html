@@ -17,8 +17,12 @@
     if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'hello') {
       // ?off=1 — групповой режим выключен.
       const enabled = new URLSearchParams(location.search).get('off') !== '1';
-      window.postMessage({ channel: 'rtg:to-page', type: 'config', config: { enabled, room: ROOM } }, location.origin);
+      // ?layout=focus|pip — раскладка, сохранённая «в прошлый раз».
+      const layout = new URLSearchParams(location.search).get('layout') || undefined;
+      window.postMessage({ channel: 'rtg:to-page', type: 'config', config: { enabled, room: ROOM, layout } }, location.origin);
     }
+    // Что расширение сохранило бы в chrome.storage.
+    if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'save') window.savedLayout = e.data.layout;
   });
 </script>
 <script src="../extension/overlay.js"></script>
