@@ -13,7 +13,7 @@
   "content_scripts": [
     {
       "matches": ["https://chatruletka.com/*", "https://*.chatruletka.com/*"],
-      "js": ["page.js"],
+      "js": ["overlay.js", "page.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },

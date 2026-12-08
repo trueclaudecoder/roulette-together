@@ -7,6 +7,7 @@
  *  2. Друзья подключаются к ведущему по WebRTC; сигнальный сервер — бесплатный облачный PeerJS.
  *  3. Друзьям уходят видео и звук собеседника и уменьшенная копия сетки.
  *  4. «Скип» и «Стоп» решаются голосованием: когда большинство за, скрипт нажимает кнопку сайта.
+ *  5. Поверх сайта — тёмный интерфейс комнаты (overlay.js); окна самого сайта он не закрывает.
  * Когда режим выключен, скрипт возвращает браузеру обычную камеру и больше ничего не делает.
  */
 (() => {
@@ -54,6 +55,7 @@
     enabled: false,
     room: '',
     signal: 'off',
+    overlay: true,
     friends: new Map(),
   };
 
@@ -69,9 +71,11 @@
     state.configured = true;
     state.enabled = !!cfg.enabled;
     state.room = String(cfg.room || '');
+    state.overlay = cfg.overlay !== false;
     if (state.enabled && state.room) {
       initMedia();
       startSignal();
+      startOverlay();
     } else {
       state.enabled = false;
       // Group mode is off: put back exactly what was there before us.
@@ -89,6 +93,10 @@
       window.postMessage({ channel: TO_BRIDGE, type: 'state', id: m.id, state: snapshot() }, location.origin);
     } else if (m.type === 'kick') removeFriend(m.friendId, 'kicked');
     else if (m.type === 'vote') castVote('host', m.action, !!m.on);
+    else if (m.type === 'overlay') {
+      state.overlay = !!m.on;
+      if (overlay) overlay.setEnabled(state.overlay);
+    }
   });
   window.postMessage({ channel: TO_BRIDGE, type: 'hello' }, location.origin);
 
@@ -117,7 +125,7 @@
   let view = null;        // what friends see on the left: the partner
   const ownTrackIds = new Set();
   const handedOut = [];   // tracks given to the site
-  const host = { videoTrack: null, audioTrack: null, video: null, mic: null };
+  const host = { videoTrack: null, audioTrack: null, video: null, mic: null, micOn: true };
   const partner = { video: null, audioKey: '', src: null };
 
   function makeCanvasTrack(w, h) {
@@ -195,6 +203,7 @@
       if (host.audioTrack && host.audioTrack !== a) host.audioTrack.stop();
       if (host.mic) disconnect(host.mic);
       host.audioTrack = a;
+      a.enabled = host.micOn;
       host.mic = ac.createMediaStreamSource(new MediaStream([a]));
       rewireAudio();
     }
@@ -484,6 +493,53 @@
     for (const f of inRoom()) f.dc.send(msg);
   }
 
+  // ---------- the room interface over the site (overlay.js) ----------
+
+  let overlay = null;
+  let gridStream = null;
+
+  function overlayInfo() {
+    updateSiteState();
+    const room = roomState();
+    return {
+      room: state.room,
+      signal: state.signal,
+      audio: ac ? ac.state : 'off',
+      hostCam: !!(host.videoTrack && host.videoTrack.readyState === 'live'),
+      mic: host.micOn,
+      site: siteState,
+      partner: room.partner,
+      people: room.people,
+      joining: [...state.friends.values()].filter((f) => !inRoom().includes(f)).map((f) => f.name),
+      need: room.need,
+      votes: room.votes,
+      lastAction,
+    };
+  }
+
+  function startOverlay() {
+    if (typeof window.__rtgOverlay !== 'function') return;
+    overlay = window.__rtgOverlay({
+      info: overlayInfo,
+      partnerElement: () => partner.video,
+      gridStream: () => gridStream || (gridStream = new MediaStream([grid.track])),
+      isShown,
+      filterOf: cssFilterChain,
+      vote: (action, on) => castVote('host', action, on),
+      // Start is the host's own button, like on the site: it turns the host's camera on.
+      start() {
+        updateSiteState();
+        const button = site.startButton();
+        if (siteState === 'stopped' && button) button.click();
+      },
+      setMic(on) {
+        host.micOn = !!on;
+        if (host.audioTrack) host.audioTrack.enabled = host.micOn;
+      },
+    });
+    overlay.setEnabled(state.overlay);
+  }
+
   // ---------- friends ----------
   // The PeerJS cloud server only relays OFFER / ANSWER / CANDIDATE in the PeerJS client's own shape,
   // so control messages (room full, kicked, bye) travel over a WebRTC data channel the friend opens.
@@ -711,6 +767,7 @@
   function snapshot() {
     return {
       enabled: state.enabled,
+      overlay: state.overlay,
       room: state.room,
       signal: state.signal,
       audio: ac ? ac.state : 'off',

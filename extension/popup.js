@@ -26,17 +26,24 @@ async function init() {
     return;
   }
 
-  const cfg = await chrome.storage.local.get({ enabled: false, room: '' });
+  const cfg = await chrome.storage.local.get({ enabled: false, room: '', overlay: true });
   if (!cfg.room) {
     cfg.room = newRoom();
     await chrome.storage.local.set({ room: cfg.room });
   }
   $('enabled').checked = cfg.enabled;
+  $('overlay').checked = cfg.overlay;
+  $('overlay').disabled = !cfg.enabled;
   $('room').textContent = cfg.room;
 
   $('enabled').onchange = async (e) => {
     await chrome.storage.local.set({ enabled: e.target.checked });
     chrome.tabs.reload(tab.id);
+  };
+  $('overlay').onchange = async (e) => {
+    const on = e.target.checked;
+    await chrome.storage.local.set({ overlay: on });
+    try { await chrome.tabs.sendMessage(tab.id, { type: 'overlay', on }); } catch (err) { /* page gone */ }
   };
   $('copy').onclick = async () => {
     await navigator.clipboard.writeText($('room').textContent);
@@ -97,7 +104,7 @@ const FRIEND_STATUS = {
 const SITE_TEXT = {
   talking: 'Идёт разговор. Скип — следующий собеседник, Стоп — закончить.',
   searching: 'Сайт ищет собеседника. Стоп — прекратить поиск.',
-  stopped: 'Поиск остановлен. Новый поиск начинаете вы: кнопкой «Старт» на сайте.',
+  stopped: 'Поиск остановлен. Новый поиск начинаете вы: кнопкой «Старт» в интерфейсе комнаты или на сайте.',
   unknown: 'Не нашли кнопки сайта «Старт» и «Стоп» на этой странице.',
 };
 

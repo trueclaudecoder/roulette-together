@@ -21,6 +21,7 @@
     }
   });
 </script>
+<script src="../extension/overlay.js"></script>
 <script src="../extension/page.js"></script>
 <script>
   // Имитация popup: запросить состояние и проголосовать за ведущего.
@@ -51,13 +52,21 @@
   .start-button { background: #2d8a4e; }
   .stop-button { background: #b03a2e; }
   .buttons__button.disabled { opacity: 0.4; cursor: default; }
+  /* Окна сайта устроены как на chatruletka.com: .popup поверх #overlay. */
+  .overlay { visibility: hidden; position: fixed; inset: 0; z-index: 99; background: #0008; display: grid; place-items: center; }
+  .overlay.visible { visibility: visible; }
+  .popup { display: none; padding: 24px; background: #fff; border-radius: 10px; }
+  .popup.visible { display: block; }
+  .remote-wrap { position: relative; width: 480px; }
+  .remote-video__alert, .video-container__alert { display: none; position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: #fff; }
+  .chat__messages { background: #fff; min-height: 40px; padding: 6px; margin: 8px 0; }
 </style>
 </head>
 <body>
   <h3>Тестовый стенд (имитация сайта, комната <span id="room"></span>)</h3>
   <div class="videos">
-    <div><div>Собеседник (remote)</div><div class="remote-wrap" id="remote-wrap"><video id="remote" autoplay playsinline></video></div></div>
-    <div><div>Вы (что сайт отправляет собеседнику)</div><video id="local" autoplay playsinline muted></video></div>
+    <div><div>Собеседник (remote)</div><div class="remote-wrap" id="remote-wrap"><video id="remote" autoplay playsinline></video><div class="remote-video__alert tr">У собеседника нет камеры</div></div></div>
+    <div style="position: relative"><div>Вы (что сайт отправляет собеседнику)</div><video id="local" autoplay playsinline muted></video><div class="video-container__alert" id="local-video-alert">Нет доступа к камере</div></div>
   </div>
   <div class="buttons"><div class="buttons__wrapper">
     <div class="buttons__button start-button"><div class="btn btn-main"><span class="tr" data-tr="start">Start</span></div></div>
@@ -69,6 +78,17 @@
     <button id="blur">Размыть собеседника</button>
     <button id="cam-off">Сайт выключил камеру</button>
   </div>
+  <div>
+    Окна и сообщения сайта:
+    <button id="ban">Окно «Вы забанены»</button>
+    <button id="no-partner-cam">У собеседника нет камеры</button>
+    <button id="cam-alert">Сайт: нет доступа к камере</button>
+    <button id="chat-msg">Собеседник написал в чат</button>
+  </div>
+  <div class="chat__messages"></div>
+  <div id="overlay" class="overlay"><div class="popup-content">
+    <div id="BanPopup" class="popup popup-gray ban-popup">Вы забанены (тестовое окно сайта) <button id="ban-ok">OK</button></div>
+  </div></div>
   <pre id="log"></pre>
 <script>
   document.getElementById('room').textContent = ROOM;
@@ -165,6 +185,28 @@
     document.getElementById('local').srcObject = null;
     log('Сайт остановил дорожки камеры и микрофона');
   };
+  // Окна сайта: как Overlay.show/hide на chatruletka.com.
+  window.sitePopup = (on) => {
+    document.getElementById('overlay').classList.toggle('visible', on);
+    document.getElementById('BanPopup').classList.toggle('visible', on);
+    log('Окно сайта: ' + (on ? 'показано' : 'закрыто'));
+  };
+  const toggleShown = (el, on) => { el.style.display = on ? 'block' : ''; };
+  window.partnerNoCamera = (on) => toggleShown(document.querySelector('.remote-video__alert'), on);
+  window.cameraAlert = (on) => toggleShown(document.getElementById('local-video-alert'), on);
+  window.chatMessage = (text) => {
+    const m = document.createElement('div');
+    m.className = 'message';
+    m.textContent = 'Собеседник: ' + text;
+    document.querySelector('.chat__messages').append(m);
+  };
+  document.getElementById('ban').onclick = () => window.sitePopup(true);
+  document.getElementById('ban-ok').onclick = () => window.sitePopup(false);
+  document.getElementById('no-partner-cam').onclick = () =>
+    window.partnerNoCamera(document.querySelector('.remote-video__alert').style.display !== 'block');
+  document.getElementById('cam-alert').onclick = () =>
+    window.cameraAlert(document.getElementById('local-video-alert').style.display !== 'block');
+  document.getElementById('chat-msg').onclick = () => window.chatMessage('привет!');
   setState('stopped');
 </script>
 </body>

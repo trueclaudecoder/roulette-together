@@ -15,7 +15,7 @@
     return Array.from(bytes, (b) => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
   }
 
-  const ready = chrome.storage.local.get({ enabled: false, room: '' }).then(async (cfg) => {
+  const ready = chrome.storage.local.get({ enabled: false, room: '', overlay: true }).then(async (cfg) => {
     if (!cfg.room) {
       cfg.room = newRoom();
       await chrome.storage.local.set({ room: cfg.room });
@@ -56,6 +56,10 @@
     }
     if (msg.type === 'vote') {
       post({ type: 'vote', action: msg.action, on: !!msg.on });
+      sendResponse({ ok: true });
+    }
+    if (msg.type === 'overlay') {
+      post({ type: 'overlay', on: !!msg.on });
       sendResponse({ ok: true });
     }
     return false;

@@ -41,6 +41,8 @@ button.small { padding: 3px 8px; font-size: 12px; background: #3a2026; color: #f
 
 .switch { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
 .switch input { width: 18px; height: 18px; accent-color: var(--accent); }
+.small-switch { margin-top: 10px; font-size: 13px; font-weight: 500; }
+.small-switch input { width: 16px; height: 16px; }
 
 .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
 
