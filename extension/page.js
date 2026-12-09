@@ -32,8 +32,11 @@
   ];
 
   const MAX_FRIENDS = 8;  // 9 people in the grid, 3×3
-  // Grid layouts the host can pick: equal tiles, one big with a row of small ones, one over the whole frame.
-  const LAYOUTS = ['grid', 'focus', 'pip'];
+  // Grid layouts the host can pick: equal tiles, one big with a row of small ones, one over the whole frame,
+  // and the host's own ('custom'), where tiles snap to a CELLS×CELLS grid and are at least MIN_CELLS cells across.
+  const LAYOUTS = ['grid', 'focus', 'pip', 'custom'];
+  const CELLS = 24;
+  const MIN_CELLS = 3;
   // What the partner sees: bigger than a usual camera so faces stay large in a 3×3 grid.
   const GRID_W = 960;
   const GRID_H = 720;
@@ -60,6 +63,7 @@
     signal: 'off',
     overlay: true,
     layout: 'grid',
+    custom: [],  // the host's own layout: one [col, row, width, height] in cells per place, filled in order
     friends: new Map(),
   };
 
@@ -77,6 +81,7 @@
     state.room = String(cfg.room || '');
     state.overlay = cfg.overlay !== false;
     state.layout = LAYOUTS.includes(cfg.layout) ? cfg.layout : 'grid';
+    state.custom = Array.isArray(cfg.custom) ? cfg.custom.filter(validCells).slice(0, MAX_FRIENDS + 1) : [];
     if (state.enabled && state.room) {
       initMedia();
       startSignal();
@@ -292,6 +297,129 @@
     return cells;
   }
 
+  // ---------- the host's own layout ----------
+  // Place i of the saved layout goes to the i-th person in the grid, so it works with any company.
+  // Someone with no place yet gets the biggest free spot; with no saved layout, it starts as equal tiles.
+
+  const CELL_W = GRID_W / CELLS;
+  const CELL_H = GRID_H / CELLS;
+
+  function validCells(r) {
+    return Array.isArray(r) && r.length === 4 && r.every(Number.isInteger) && r[0] >= 0 && r[1] >= 0
+      && r[2] >= MIN_CELLS && r[3] >= MIN_CELLS && r[0] + r[2] <= CELLS && r[1] + r[3] <= CELLS;
+  }
+
+  // Grid pixels → cells, by the edges, so tiles that touch keep touching.
+  function toCells([x, y, w, h]) {
+    const c = Math.round(x / CELL_W);
+    const r = Math.round(y / CELL_H);
+    const cw = Math.max(MIN_CELLS, Math.round((x + w) / CELL_W) - c);
+    const rh = Math.max(MIN_CELLS, Math.round((y + h) / CELL_H) - r);
+    return [Math.min(c, CELLS - cw), Math.min(r, CELLS - rh), cw, rh];
+  }
+
+  function fromCells([c, r, w, h]) {
+    return [c * CELL_W, r * CELL_H, w * CELL_W, h * CELL_H];
+  }
+
+  function overlaps(a, b) {
+    return a[0] < b[0] + b[2] - 0.5 && b[0] < a[0] + a[2] - 0.5 && a[1] < b[1] + b[3] - 0.5 && b[1] < a[1] + a[3] - 0.5;
+  }
+
+  // A spot for a newcomer, looked for from the bottom-right corner: the biggest free 4:3 one; if the frame
+  // is full, the biggest window that hides least of the others, lying only over people bigger than itself.
+  function freeSpot(taken) {
+    const area = (t) => t[2] * t[3];
+    const shared = (a, b) =>
+      Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]))
+      * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+    const hides = (spot) => {
+      let sum = 0;
+      for (const t of taken) {
+        const s = shared(t, spot);
+        if (!s) continue;
+        if (area(t) <= area(spot)) return Infinity;
+        sum += s / area(t);
+      }
+      return sum;
+    };
+    const spots = (size) => {
+      const list = [];
+      for (let r = CELLS - size; r >= 0; r--) for (let c = CELLS - size; c >= 0; c--) list.push([c, r, size, size]);
+      return list;
+    };
+    const sizes = [6, 5, 4, 3];
+    for (const size of sizes) {
+      const free = spots(size).find((spot) => hides(spot) === 0);
+      if (free) return free;
+    }
+    for (const size of sizes) {
+      let best = null;
+      let least = Infinity;
+      for (const spot of spots(size)) {
+        const h = hides(spot);
+        if (h < least) {
+          best = spot;
+          least = h;
+        }
+      }
+      if (best) return best;
+    }
+    return [CELLS - 6, CELLS - 6, 6, 6];
+  }
+
+  function customCells(n) {
+    let changed = false;
+    if (!state.custom.length && n) {
+      state.custom = layoutCells('grid', n).map(toCells);
+      changed = true;
+    }
+    while (state.custom.length < n) {
+      state.custom.push(freeSpot(state.custom));
+      changed = true;
+    }
+    if (changed) saveSoon();
+    return state.custom.slice(0, n).map(fromCells);
+  }
+
+  function setCustomRect(id, cells) {
+    if (state.layout !== 'custom' || !validCells(cells)) return;
+    const i = gridPlan().findIndex((p) => p.id === id);
+    if (i < 0) return;
+    state.custom[i] = cells.slice();
+    hostFirst();
+    saveSoon();
+  }
+
+  // «Сбросить»: equal tiles for whoever is here now.
+  function resetCustom() {
+    if (state.layout !== 'custom') return;
+    state.custom = [];
+    gridPlan();
+    hostFirst();
+    saveSoon();
+  }
+
+  // After a reload only the host is the same person, so the saved layout keeps the host's place first;
+  // friends fill the other places in the order they join. Nothing moves on screen: the host's place
+  // and the host go to the front together.
+  function hostFirst() {
+    const k = gridPlan().findIndex((p) => p.id === 'host');
+    if (k <= 0) return;
+    state.custom.unshift(...state.custom.splice(k, 1));
+    gridOrder = ['host', ...gridOrder.filter((x) => x !== 'host')];
+  }
+
+  // bridge.js remembers the layout for the next visit.
+  let saveTimer = 0;
+  function save(patch) {
+    window.postMessage({ channel: TO_BRIDGE, type: 'save', ...patch }, location.origin);
+  }
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => save({ custom: state.custom }), 500);
+  }
+
   function drawCover(ctx, v, x, y, w, h) {
     const vw = v.videoWidth;
     const vh = v.videoHeight;
@@ -315,7 +443,7 @@
     for (const p of people) if (!gridOrder.includes(p.id)) gridOrder.push(p.id);
     people.sort((a, b) => gridOrder.indexOf(a.id) - gridOrder.indexOf(b.id));
     const list = people.slice(0, MAX_FRIENDS + 1);
-    const cells = layoutCells(state.layout, list.length);
+    const cells = state.layout === 'custom' ? customCells(list.length) : layoutCells(state.layout, list.length);
     list.forEach((p, i) => { p.rect = cells[i]; });
     return list;
   }
@@ -325,13 +453,25 @@
     const j = gridOrder.indexOf(b);
     if (i < 0 || j < 0 || i === j) return;
     [gridOrder[i], gridOrder[j]] = [gridOrder[j], gridOrder[i]];
+    if (state.layout === 'custom') {
+      hostFirst();
+      saveSoon();
+    }
   }
 
   function setLayout(kind) {
     if (!LAYOUTS.includes(kind) || kind === state.layout) return;
+    // The first time, the host's own layout starts from what the grid looks like now.
+    const fresh = kind === 'custom' && !state.custom.length;
+    if (fresh) {
+      const n = gridPlan().length;
+      if (n) state.custom = layoutCells(state.layout, n).map(toCells);
+    }
     state.layout = kind;
-    // bridge.js remembers it for the next visit.
-    window.postMessage({ channel: TO_BRIDGE, type: 'save', layout: kind }, location.origin);
+    // A new layout keeps the picture as it is; a saved one puts the host back in the host's place.
+    if (fresh) hostFirst();
+    else if (kind === 'custom') gridOrder = ['host', ...gridOrder.filter((x) => x !== 'host')];
+    save({ layout: kind, custom: state.custom });
   }
 
   function drawGrid() {
@@ -339,17 +479,21 @@
     const plan = gridPlan();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, GRID_W, GRID_H);
-    const pip = state.layout === 'pip';
-    const gap = plan.length > 1 && !pip ? 1 : 0;
-    plan.forEach((t, i) => {
+    // Bigger tiles first: a smaller tile lying over a bigger one always stays in sight.
+    const order = [...plan].sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3]);
+    const drawn = [];
+    for (const t of order) {
       const [x, y, w, h] = t.rect;
-      if (pip && i > 0) {
-        // A light frame so the small windows stand out on the big picture.
+      const onTop = drawn.some((r) => overlaps(r, t.rect));
+      if (onTop) {
+        // A light frame so a small window stands out on the picture under it.
         ctx.fillStyle = '#ffffffd0';
         ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
       }
+      const gap = plan.length > 1 && !onTop ? 1 : 0;
       drawCover(ctx, t.video, x + gap, y + gap, w - 2 * gap, h - 2 * gap);
-    });
+      drawn.push(t.rect);
+    }
   }
 
   function drawView() {
@@ -601,6 +745,10 @@
       gridPlan: () => gridPlan().map(({ id, name, rect }) => ({ id, name, rect })),
       setLayout,
       swap: swapTiles,
+      cells: CELLS,
+      minCells: MIN_CELLS,
+      setCustomRect,
+      resetCustom,
       // Start is the host's own button, like on the site: it turns the host's camera on.
       start() {
         updateSiteState();

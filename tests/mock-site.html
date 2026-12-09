@@ -17,12 +17,20 @@
     if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'hello') {
       // ?off=1 — групповой режим выключен.
       const enabled = new URLSearchParams(location.search).get('off') !== '1';
-      // ?layout=focus|pip — раскладка, сохранённая «в прошлый раз».
-      const layout = new URLSearchParams(location.search).get('layout') || undefined;
-      window.postMessage({ channel: 'rtg:to-page', type: 'config', config: { enabled, room: ROOM, layout } }, location.origin);
+      // Сохранённое «в прошлый раз» (вместо chrome.storage — sessionStorage этой вкладки).
+      // ?layout=focus|pip|custom — открыть с такой раскладкой.
+      const saved = JSON.parse(sessionStorage.getItem('rtg-saved') || '{}');
+      const layout = new URLSearchParams(location.search).get('layout') || saved.layout;
+      window.postMessage({ channel: 'rtg:to-page', type: 'config', config: { enabled, room: ROOM, layout, custom: saved.custom } }, location.origin);
     }
     // Что расширение сохранило бы в chrome.storage.
-    if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'save') window.savedLayout = e.data.layout;
+    if (e.data && e.data.channel === 'rtg:to-bridge' && e.data.type === 'save') {
+      const saved = JSON.parse(sessionStorage.getItem('rtg-saved') || '{}');
+      if (e.data.layout) saved.layout = e.data.layout;
+      if (e.data.custom) saved.custom = e.data.custom;
+      sessionStorage.setItem('rtg-saved', JSON.stringify(saved));
+      window.saved = saved;
+    }
   });
 </script>
 <script src="../extension/overlay.js"></script>

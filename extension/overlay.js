@@ -8,6 +8,7 @@
  * Элементы сайта интерфейс не трогает: он лежит сверху отдельным слоем.
  *
  * «Настроить сетку»: ведущий выбирает раскладку и меняет плитки местами (перетаскиванием или двумя нажатиями).
+ * В «Пользовательской» раскладке плитки двигаются и меняют размер по клеткам кадра.
  */
 (() => {
   'use strict';
@@ -95,7 +96,9 @@
     .panel.editing #grid { top: 56px; left: 8px; width: calc(100% - 16px); height: calc(100% - 116px); }
     .editor { position: absolute; inset: 0; z-index: 3; }
     .boxes { position: absolute; }
-    .box { position: absolute; padding: 0; border-radius: 0; background: transparent; color: #fff; touch-action: none; cursor: grab; }
+    #us-panel { container-type: inline-size; }
+    .box { position: absolute; color: #fff; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+    .box:focus { outline: none; }
     .box::before { content: ''; position: absolute; inset: 3px; border: 2px solid #ffffff70; border-radius: 8px; }
     .box:hover::before { border-color: #fff; background: #ffffff14; }
     .box.selected::before { border: 3px solid var(--accent); background: #4f8cff30; box-shadow: 0 0 0 3px #4f8cff60, inset 0 0 28px #4f8cffa0; }
@@ -107,6 +110,21 @@
     .box:focus-visible::before { border-color: var(--accent); }
     .box .name { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 2px 9px; border-radius: 999px; background: #000000b8; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .box.small .name { left: 7px; bottom: 7px; max-width: calc(100% - 14px); padding: 1px 6px; font-size: 11px; }
+    /* The host's own layout: a grid of cells, corner handles and a swap button on the chosen tile. */
+    .boxes.free { outline: 1px solid #ffffff38;
+      background-image: linear-gradient(to right, #ffffff16 1px, transparent 1px), linear-gradient(to bottom, #ffffff16 1px, transparent 1px),
+        linear-gradient(to right, #ffffff30 1px, transparent 1px), linear-gradient(to bottom, #ffffff30 1px, transparent 1px);
+      background-size: calc(100% / 24) calc(100% / 24), calc(100% / 24) calc(100% / 24), 25% 25%, 25% 25%; }
+    .boxes.free .box { cursor: move; }
+    .handle { position: absolute; z-index: 5; display: none; width: 14px; height: 14px; margin: -7px; border-radius: 4px; background: #fff; box-shadow: 0 0 0 2px var(--accent), 0 1px 4px #0009; touch-action: none; }
+    .handle.nw { left: 3px; top: 3px; cursor: nwse-resize; }
+    .handle.ne { right: 3px; top: 3px; cursor: nesw-resize; }
+    .handle.sw { left: 3px; bottom: 3px; cursor: nesw-resize; }
+    .handle.se { right: 3px; bottom: 3px; cursor: nwse-resize; }
+    .box:hover .handle, .box.selected .handle, .box.dragging .handle { display: block; }
+    .swap { position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%); display: none; padding: 2px 10px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; white-space: nowrap; cursor: pointer; box-shadow: 0 1px 6px #0009; }
+    .box.selected .swap { display: block; }
+    .boxes.picking .handle, .boxes.picking .swap, .box.dragging .swap { display: none !important; }
     .editor-bar, .editor-foot { position: absolute; z-index: 4; left: 10px; right: 10px; display: flex; align-items: center; justify-content: center; gap: 10px; pointer-events: none; }
     .editor-bar { top: 10px; }
     .editor-foot { bottom: 10px; }
@@ -117,6 +135,9 @@
     .seg button:hover { color: var(--text); }
     .seg button[aria-checked="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px #3a4150; }
     #edit-done { flex: none; padding: 7px 16px; border-radius: 10px; font-size: 13px; }
+    #edit-reset { flex: none; padding: 7px 12px; border-radius: 10px; font-size: 13px; background: var(--raised); color: var(--text); }
+    /* A narrow panel: only the chosen layout keeps its name, the others show just the picture. */
+    @container (max-width: 600px) { .seg button:not([aria-checked="true"]) .label { display: none; } }
 
     .tab { position: fixed; right: 0; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 6px; padding: 9px 12px 9px 14px; border-radius: 12px 0 0 12px; background: #171a21f0; border: 1px solid #2a2f3a; border-right: 0; color: var(--text); font-size: 13px; box-shadow: 0 4px 18px #0006; }
     .tab:hover { background: #20242d; }
@@ -151,13 +172,15 @@
             <div class="boxes" id="boxes"></div>
             <div class="editor-bar">
               <div class="seg" id="layouts" role="radiogroup" aria-label="Раскладка сетки">
-                <button role="radio" data-layout="grid" title="Все плитки одного размера"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="8.5" height="6" rx="1"/><rect x="10.5" y="1" width="8.5" height="6" rx="1"/><rect x="1" y="8" width="8.5" height="6" rx="1"/><rect x="10.5" y="8" width="8.5" height="6" rx="1"/></svg>Поровну</button>
-                <button role="radio" data-layout="focus" title="Первая плитка крупно, остальные маленькие под ней"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="18" height="9" rx="1"/><rect x="2.5" y="11" width="4.5" height="3" rx="0.7"/><rect x="7.75" y="11" width="4.5" height="3" rx="0.7"/><rect x="13" y="11" width="4.5" height="3" rx="0.7"/></svg>Один крупно</button>
-                <button role="radio" data-layout="pip" title="Первая плитка на весь кадр, остальные маленькими окошками в углу"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="18" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="7" y="9" width="4.5" height="3.2" rx="0.6"/><rect x="12.5" y="9" width="4.5" height="3.2" rx="0.6"/></svg>Один на весь кадр</button>
+                <button role="radio" data-layout="grid" title="Все плитки одного размера"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="8.5" height="6" rx="1"/><rect x="10.5" y="1" width="8.5" height="6" rx="1"/><rect x="1" y="8" width="8.5" height="6" rx="1"/><rect x="10.5" y="8" width="8.5" height="6" rx="1"/></svg><span class="label">Поровну</span></button>
+                <button role="radio" data-layout="focus" title="Первая плитка крупно, остальные маленькие под ней"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="18" height="9" rx="1"/><rect x="2.5" y="11" width="4.5" height="3" rx="0.7"/><rect x="7.75" y="11" width="4.5" height="3" rx="0.7"/><rect x="13" y="11" width="4.5" height="3" rx="0.7"/></svg><span class="label">Один крупно</span></button>
+                <button role="radio" data-layout="pip" title="Первая плитка на весь кадр, остальные маленькими окошками в углу"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="18" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="7" y="9" width="4.5" height="3.2" rx="0.6"/><rect x="12.5" y="9" width="4.5" height="3.2" rx="0.6"/></svg><span class="label">Один на весь кадр</span></button>
+                <button role="radio" data-layout="custom" title="Двигайте плитки и меняйте их размер как хотите"><svg viewBox="0 0 20 15" fill="currentColor"><rect x="1" y="1" width="11" height="8" rx="1"/><rect x="8.5" y="6" width="10.5" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="17" y="12" width="3" height="3" rx="0.5"/></svg><span class="label">Пользовательский</span></button>
               </div>
             </div>
             <div class="editor-foot">
               <div class="hint" id="edit-hint"></div>
+              <button id="edit-reset" hidden title="Снова сделать все плитки одного размера">Сбросить</button>
               <button id="edit-done">Готово</button>
             </div>
           </div>
@@ -196,7 +219,8 @@
   `;
 
   // page.js calls this once group mode is on. api: info(), partnerElement(), gridStream(), isShown(el),
-  // filterOf(el), vote(action, on), start(), setMic(on), gridSize, gridPlan(), setLayout(kind), swap(idA, idB).
+  // filterOf(el), vote(action, on), start(), setMic(on), gridSize, gridPlan(), setLayout(kind), swap(idA, idB),
+  // cells, minCells, setCustomRect(id, [col, row, width, height]), resetCustom().
   window.__rtgOverlay = function mountOverlay(api) {
     let enabled = true;   // the setting in the extension's popup
     let wanted = true;    // false after «Показать сайт», until the host brings the room back
@@ -210,7 +234,9 @@
     let chatEl = null;
     let chatObserver = null;
     let editing = false;  // «Настроить сетку» is open
-    let selected = null;  // the tile pressed first, waiting for the one to swap with
+    let layoutNow = '';
+    let selected = null;  // the chosen tile: in the own layout, the one to move; elsewhere, the one to swap
+    let picking = false;  // the next pressed tile swaps places with the chosen one
     let drag = null;
     let suppressClick = false;
     let lastBoxesKey = '';
@@ -266,25 +292,31 @@
       $('edit-grid').onclick = () => {
         editing = true;
         selected = null;
+        picking = false;
         tick();
       };
       $('edit-done').onclick = closeEditor;
+      $('edit-reset').onclick = () => {
+        api.resetCustom();
+        selected = null;
+        picking = false;
+        redraw();
+      };
       for (const b of root.querySelectorAll('#layouts button')) {
         b.onclick = () => {
           api.setLayout(b.dataset.layout);
           selected = null;
-          tick();
+          picking = false;
+          redraw();
         };
       }
-      // Esc steps back in the editor and is not passed on to the site.
-      $('room').addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape' || !editing) return;
-        e.stopPropagation();
-        if (drag) cancelDrag();
-        else if (selected) selected = null;
-        else return closeEditor();
-        lastBoxesKey = '';
-        tick();
+      $('room').addEventListener('keydown', onEditorKey);
+      // A press on an empty cell lets go of the chosen tile.
+      $('boxes').addEventListener('click', (e) => {
+        if (e.target !== $('boxes') || (!selected && !picking)) return;
+        selected = null;
+        picking = false;
+        redraw();
       });
       $('copy').onclick = async () => {
         try {
@@ -495,15 +527,42 @@
       cancelDrag();
       editing = false;
       selected = null;
+      picking = false;
       tick();
       $('edit-grid').focus({ preventScroll: true });
+    }
+
+    function redraw() {
+      lastBoxesKey = '';
+      tick();
+    }
+
+    function own() {
+      return layoutNow === 'custom';
     }
 
     function tileName(t) {
       return t.id === 'host' ? 'Вы' : t.name;
     }
 
+    function editorHint(plan) {
+      if (!plan.length) return 'Плитки появятся, когда включится ваша камера или подключатся друзья';
+      if (picking) {
+        const t = plan.find((x) => x.id === selected);
+        return `Теперь нажмите плитку, с которой поменять «${t ? tileName(t) : '?'}»`;
+      }
+      if (own()) {
+        return selected
+          ? 'Стрелки двигают плитку, Shift со стрелками меняет размер, ⇄ меняет людей местами'
+          : 'Тяните плитку, чтобы передвинуть, а уголки — чтобы поменять размер';
+      }
+      if (plan.length === 1) return 'Менять плитки местами можно, когда в сетке больше одного человека';
+      if (layoutNow === 'grid') return 'Перетащите плитку на другую — они поменяются местами';
+      return 'Перетащите плитку на крупную — так выбирают, кто будет крупно';
+    }
+
     function renderEditor(show, info) {
+      layoutNow = info.layout;
       const panel = $('us-panel');
       panel.classList.toggle('editing', editing);
       $('editor').hidden = !editing;
@@ -512,17 +571,15 @@
         return;
       }
       for (const b of root.querySelectorAll('#layouts button')) {
-        b.setAttribute('aria-checked', String(b.dataset.layout === info.layout));
+        b.setAttribute('aria-checked', String(b.dataset.layout === layoutNow));
       }
+      $('edit-reset').hidden = !own();
       const plan = api.gridPlan();
-      if (selected && !plan.some((t) => t.id === selected)) selected = null;
-
-      let hint;
-      if (!plan.length) hint = 'Плитки появятся, когда включится ваша камера или подключатся друзья';
-      else if (plan.length === 1) hint = 'Менять плитки местами можно, когда в сетке больше одного человека';
-      else if (selected) hint = `Теперь нажмите плитку, с которой поменять «${tileName(plan.find((t) => t.id === selected))}»`;
-      else if (info.layout === 'grid') hint = 'Перетащите плитку на другую — они поменяются местами';
-      else hint = 'Перетащите плитку на крупную — так выбирают, кто будет крупно';
+      if (selected && !plan.some((t) => t.id === selected)) {
+        selected = null;
+        picking = false;
+      }
+      const hint = editorHint(plan);
       if (hint !== lastHint) {
         lastHint = hint;
         $('edit-hint').textContent = hint;
@@ -535,7 +592,7 @@
       const vh = v.clientHeight;
       const s = Math.min(vw / gw, vh / gh);
       const frame = [v.offsetLeft + (vw - gw * s) / 2, v.offsetTop + (vh - gh * s) / 2, gw * s, gh * s].map(Math.round);
-      const key = JSON.stringify([plan, frame, selected]);
+      const key = JSON.stringify([plan, frame, selected, picking, layoutNow]);
       if (drag || key === lastBoxesKey) return;
       lastBoxesKey = key;
 
@@ -546,70 +603,161 @@
       const focused = root.activeElement && root.activeElement.classList.contains('box')
         ? root.activeElement.dataset.id : null;
       boxes.replaceChildren();
-      boxes.classList.toggle('picking', !!selected);
-      for (const t of plan) {
+      boxes.classList.toggle('picking', picking);
+      boxes.classList.toggle('free', own());
+      // Bigger tiles first, as on the grid itself: smaller ones lie on top and are pressed first.
+      const order = [...plan].sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3]);
+      for (const t of order) {
         const [x, y, w, h] = t.rect;
-        const b = document.createElement('button');
+        const b = document.createElement('div');
         b.className = 'box' + (w < gw / 3 ? ' small' : '') + (t.id === selected ? ' selected' : '');
         b.dataset.id = t.id;
-        Object.assign(b.style, {
-          left: (x / gw) * 100 + '%', top: (y / gh) * 100 + '%', width: (w / gw) * 100 + '%', height: (h / gh) * 100 + '%',
-        });
-        b.setAttribute('aria-label', `${tileName(t)}: нажмите, затем нажмите другую плитку, чтобы поменять их местами`);
+        b.tabIndex = 0;
+        b.setAttribute('role', 'button');
+        b.cells = own() ? [x / (gw / api.cells), y / (gh / api.cells), w / (gw / api.cells), h / (gh / api.cells)].map(Math.round) : null;
+        if (b.cells) placeCells(b, b.cells);
+        else {
+          Object.assign(b.style, {
+            left: (x / gw) * 100 + '%', top: (y / gh) * 100 + '%', width: (w / gw) * 100 + '%', height: (h / gh) * 100 + '%',
+          });
+        }
+        b.setAttribute('aria-label', own()
+          ? `${tileName(t)}: тяните, чтобы передвинуть; стрелки двигают, Shift со стрелками меняет размер`
+          : `${tileName(t)}: нажмите, затем нажмите другую плитку, чтобы поменять их местами`);
         const name = document.createElement('span');
         name.className = 'name';
         name.textContent = tileName(t);
         b.append(name);
+        if (own()) addOwnControls(b);
         b.addEventListener('pointerdown', onBoxDown);
         b.addEventListener('pointermove', onBoxMove);
         b.addEventListener('pointerup', onBoxUp);
         b.addEventListener('pointercancel', cancelDrag);
-        b.addEventListener('lostpointercapture', cancelDrag);
+        b.addEventListener('lostpointercapture', endDrag);
         b.addEventListener('click', onBoxClick);
         boxes.append(b);
-        if (t.id === focused) b.focus();
+        if (t.id === focused) b.focus({ preventScroll: true });
+      }
+    }
+
+    function placeCells(b, [c, r, w, h]) {
+      const n = api.cells;
+      Object.assign(b.style, {
+        left: (c / n) * 100 + '%', top: (r / n) * 100 + '%', width: (w / n) * 100 + '%', height: (h / n) * 100 + '%',
+      });
+    }
+
+    // Corner handles to resize, and «⇄ Поменять» to swap the people in two places.
+    function addOwnControls(b) {
+      for (const corner of ['nw', 'ne', 'sw', 'se']) {
+        const handle = document.createElement('span');
+        handle.className = 'handle ' + corner;
+        handle.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          if (e.button !== 0 || drag || picking) return;
+          startDrag(e, b, 'resize', corner);
+        });
+        b.append(handle);
+      }
+      const swap = document.createElement('span');
+      swap.className = 'swap';
+      swap.textContent = '⇄ Поменять';
+      swap.title = 'Поменять этого человека местами с другим';
+      swap.addEventListener('pointerdown', (e) => e.stopPropagation());
+      swap.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selected = b.dataset.id;
+        picking = true;
+        redraw();
+      });
+      b.append(swap);
+    }
+
+    // ---------- pointer: swap (ready layouts), move and resize (own layout) ----------
+
+    function startDrag(e, box, kind, corner) {
+      try { box.setPointerCapture(e.pointerId); } catch (err) { /* the pointer is already gone */ }
+      drag = {
+        kind, corner, box, id: box.dataset.id, pointer: e.pointerId,
+        x0: e.clientX, y0: e.clientY, moved: false, over: null, start: box.cells, now: box.cells,
+      };
+      if (kind !== 'swap') {
+        selected = drag.id;
+        for (const b of $('boxes').children) b.classList.toggle('selected', b === box);
       }
     }
 
     function onBoxDown(e) {
-      if (e.button !== 0 || drag) return;
-      const box = e.currentTarget;
-      box.setPointerCapture(e.pointerId);
-      drag = { id: box.dataset.id, box, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, over: null };
+      if (e.button !== 0 || drag || picking) return; // while picking, the press only chooses whom to swap with
+      startDrag(e, e.currentTarget, own() ? 'move' : 'swap', null);
+    }
+
+    function clamp(v, lo, hi) {
+      return Math.max(lo, Math.min(hi, v));
+    }
+
+    function movedBy([c, r, w, h], dc, dr) {
+      const n = api.cells;
+      return [clamp(c + dc, 0, n - w), clamp(r + dr, 0, n - h), w, h];
+    }
+
+    // Drag one corner; the opposite one stays put.
+    function resizedBy([c, r, w, h], corner, dc, dr) {
+      const n = api.cells;
+      const min = api.minCells;
+      let [left, top, right, bottom] = [c, r, c + w, r + h];
+      if (corner.includes('w')) left = clamp(left + dc, 0, right - min);
+      else right = clamp(right + dc, left + min, n);
+      if (corner.includes('n')) top = clamp(top + dr, 0, bottom - min);
+      else bottom = clamp(bottom + dr, top + min, n);
+      return [left, top, right - left, bottom - top];
     }
 
     function onBoxMove(e) {
       if (!drag || e.pointerId !== drag.pointer) return;
       const dx = e.clientX - drag.x0;
       const dy = e.clientY - drag.y0;
-      if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
       drag.moved = true;
       drag.box.classList.add('dragging');
-      drag.box.style.transform = `translate(${dx}px, ${dy}px)`;
-      const over = boxAt(e.clientX, e.clientY, drag.id);
-      if (over === drag.over) return;
-      if (drag.over) drag.over.classList.remove('target');
-      drag.over = over;
-      if (over) over.classList.add('target');
+      if (drag.kind === 'swap') {
+        drag.box.style.transform = `translate(${dx}px, ${dy}px)`;
+        const over = boxAt(e.clientX, e.clientY, drag.id);
+        if (over === drag.over) return;
+        if (drag.over) drag.over.classList.remove('target');
+        drag.over = over;
+        if (over) over.classList.add('target');
+        return;
+      }
+      // Own layout: snap to cells and show it on the grid at once.
+      const boxes = $('boxes');
+      const dc = Math.round(dx / (boxes.clientWidth / api.cells));
+      const dr = Math.round(dy / (boxes.clientHeight / api.cells));
+      const next = drag.kind === 'move' ? movedBy(drag.start, dc, dr) : resizedBy(drag.start, drag.corner, dc, dr);
+      if (next.every((v, i) => v === drag.now[i])) return;
+      drag.now = next;
+      drag.box.cells = next;
+      placeCells(drag.box, next);
+      api.setCustomRect(drag.id, next);
     }
 
     function onBoxUp(e) {
       if (!drag || e.pointerId !== drag.pointer) return;
-      const { id, moved, over } = drag;
-      cancelDrag();
-      if (!moved) return; // a plain press: onBoxClick takes it
+      const d = drag;
+      endDrag();
+      if (!d.moved) return; // a plain press: onBoxClick takes it
       // The click that follows the drop is not a press.
       suppressClick = true;
       setTimeout(() => { suppressClick = false; }, 0);
-      if (over) {
-        api.swap(id, over.dataset.id);
+      if (d.kind === 'swap' && d.over) {
+        api.swap(d.id, d.over.dataset.id);
         selected = null;
+        picking = false;
       }
-      lastBoxesKey = '';
-      tick();
+      redraw();
     }
 
-    function cancelDrag() {
+    function endDrag() {
       if (!drag) return;
       const d = drag;
       drag = null;
@@ -619,21 +767,76 @@
       if (d.box.hasPointerCapture(d.pointer)) d.box.releasePointerCapture(d.pointer);
     }
 
-    // Press one tile, then another: they swap. Works with the keyboard and on touch screens too.
-    function onBoxClick(e) {
-      if (suppressClick) return;
-      const id = e.currentTarget.dataset.id;
-      if (!selected) selected = id;
-      else if (selected === id) selected = null;
-      else {
-        api.swap(selected, id);
-        selected = null;
-      }
+    // Esc, a cancelled touch or the room hiding mid-drag: put the tile back where it was.
+    function cancelDrag() {
+      if (!drag) return;
+      const d = drag;
+      endDrag();
+      if (d.kind !== 'swap' && d.moved && d.start.some((v, i) => v !== d.now[i])) api.setCustomRect(d.id, d.start);
       lastBoxesKey = '';
-      tick();
     }
 
-    // The topmost tile under the pointer, other than the dragged one (small tiles lie over the big one).
+    // A press (or Enter/Space). Ready layouts: press one tile, then another, and they swap.
+    // Own layout: a press chooses the tile; after «⇄ Поменять», the next press picks whom to swap with.
+    function press(id) {
+      if (picking && selected && selected !== id) {
+        api.swap(selected, id);
+        picking = false;
+        if (!own()) selected = null;
+      } else if (picking) {
+        picking = false;
+        if (!own()) selected = null;
+      } else if (own()) {
+        selected = id;
+      } else {
+        selected = id;
+        picking = true;
+      }
+      redraw();
+    }
+
+    function onBoxClick(e) {
+      if (suppressClick) return;
+      press(e.currentTarget.dataset.id);
+    }
+
+    // Keys in the editor stay in the editor: the site does not get them.
+    function onEditorKey(e) {
+      if (!editing) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (drag) cancelDrag();
+        else if (picking) {
+          picking = false;
+          if (!own()) selected = null;
+        } else if (selected) selected = null;
+        else return closeEditor();
+        redraw();
+        return;
+      }
+      const box = e.target && e.target.classList && e.target.classList.contains('box') ? e.target : null;
+      if (!box || drag) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        press(box.dataset.id);
+        return;
+      }
+      const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!step || !own() || !box.cells) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const [c, r, w, h] = box.cells;
+      const next = e.shiftKey
+        ? [c, r, clamp(w + step[0], api.minCells, api.cells - c), clamp(h + step[1], api.minCells, api.cells - r)]
+        : movedBy(box.cells, step[0], step[1]);
+      selected = box.dataset.id;
+      picking = false;
+      api.setCustomRect(box.dataset.id, next);
+      redraw();
+    }
+
+    // The topmost tile under the pointer, other than the dragged one (small tiles lie over big ones).
     function boxAt(x, y, except) {
       for (const b of [...$('boxes').children].reverse()) {
         if (b.dataset.id === except) continue;

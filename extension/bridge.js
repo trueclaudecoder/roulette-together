@@ -6,8 +6,16 @@
   const TO_PAGE = 'rtg:to-page';
   const TO_BRIDGE = 'rtg:to-bridge';
   const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  // The page may only save the grid layout, and only one of these. Keep in sync with page.js.
-  const LAYOUTS = ['grid', 'focus', 'pip'];
+  // The page may only save the grid layout: one of these, and the host's own layout of up to 9 tiles,
+  // each [col, row, width, height] on a 24×24 grid, at least 3×3. Keep in sync with page.js.
+  const LAYOUTS = ['grid', 'focus', 'pip', 'custom'];
+  const CELLS = 24;
+  const MIN_CELLS = 3;
+  const MAX_TILES = 9;
+
+  const validCells = (r) => Array.isArray(r) && r.length === 4 && r.every(Number.isInteger) && r[0] >= 0 && r[1] >= 0
+    && r[2] >= MIN_CELLS && r[3] >= MIN_CELLS && r[0] + r[2] <= CELLS && r[1] + r[3] <= CELLS;
+  const validCustom = (list) => Array.isArray(list) && list.length <= MAX_TILES && list.every(validCells);
 
   const post = (m) => window.postMessage({ channel: TO_PAGE, ...m }, location.origin);
   const pending = new Map();
@@ -17,7 +25,7 @@
     return Array.from(bytes, (b) => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
   }
 
-  const ready = chrome.storage.local.get({ enabled: false, room: '', overlay: true, layout: 'grid' }).then(async (cfg) => {
+  const ready = chrome.storage.local.get({ enabled: false, room: '', overlay: true, layout: 'grid', custom: [] }).then(async (cfg) => {
     if (!cfg.room) {
       cfg.room = newRoom();
       await chrome.storage.local.set({ room: cfg.room });
@@ -30,10 +38,13 @@
     if (e.source !== window || !e.data || e.data.channel !== TO_BRIDGE) return;
     if (e.data.type === 'hello') {
       ready.then((cfg) => post({ type: 'config', config: cfg }));
-    } else if (e.data.type === 'save' && LAYOUTS.includes(e.data.layout)) {
-      const layout = e.data.layout;
-      ready.then((cfg) => { cfg.layout = layout; });
-      chrome.storage.local.set({ layout });
+    } else if (e.data.type === 'save') {
+      const patch = {};
+      if (LAYOUTS.includes(e.data.layout)) patch.layout = e.data.layout;
+      if (validCustom(e.data.custom)) patch.custom = e.data.custom.map((r) => r.slice());
+      if (!Object.keys(patch).length) return;
+      ready.then((cfg) => Object.assign(cfg, patch));
+      chrome.storage.local.set(patch);
     } else if (e.data.type === 'state') {
       const reply = pending.get(e.data.id);
       if (reply) {
